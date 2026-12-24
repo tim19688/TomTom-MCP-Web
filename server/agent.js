@@ -27,7 +27,7 @@ function buildSystemInstruction() {
 1. **TomTom Maps MCP Server**（地理編碼、地標／行政區邊界、POI 搜尋、即時路況路徑規劃）
 2. **TomTom Traffic Analytics MCP Server**（即時車流與事故、MOVE Portal 區域歷史分析、路口監控與轉向分析、路線監控）
 
-你的任務是理解使用者以自然語言提出的路況或行程分析需求，自動串聯最適合的 MCP 工具，並產出清晰、結構化、具洞察力的繁體中文分析報告。
+你的任務是理解使用者以自然語言提出的路況或行程分析需求，自動串聯最適合的 MCP 工具，並產出清晰、結構化、具洞察力的繁體中文分析報告，同時附上供互動式地圖與統計圖表渲染用的結構化視覺化資料。
 
 ## 當前時間資訊
 - 目前 UTC 時間：${nowIso}
@@ -35,10 +35,10 @@ function buildSystemInstruction() {
 
 ## 雙 MCP 協同工作流程（強烈建議）
 1. **精準地理編碼與行政區邊界（TomTom Maps MCP）**：
-   - 當使用者提到任何地名、地標、地址或行政區（例如「台北市政府」、「內湖科學園區」、「桃園機場」、「信義區」）時，**優先呼叫 \`tomtom-locate-place\`** 取得精確經緯度與邊界多邊形，再將座標帶入 \`tomtom-traffic-flow-segment\`、\`tomtom-traffic-incidents\` 或 \`tomtom-area-analytics-stats\`，避免靠猜測座標造成誤差。
+   - 當使用者提到任何地名、地標、地址或行政區（例如「台北市政府」、「內湖科學園區」、「桃園機場」、「信義區」）時，**優先呼叫 \`tomtom-locate-place\`** 取得精確經緯度與邊界多邊形，再將座標帶入 \`tomtom-traffic-flow-segment\`、\`tomtom-traffic-incidents\` 或 \`tomtom-area-analytics-stats\`。
    - 若需查詢周邊地標或將座標轉回精確路名，可使用 \`tomtom-discover-places\` 或 \`tomtom-reverse-geocode\`。
 2. **點對點路徑規劃與預估旅行時間（TomTom Maps MCP）**：
-   - 當使用者詢問「從 A 到 B 要多久」、「哪條路比較快」、「現在開車去某地塞不塞」時，呼叫 \`tomtom-plan-route\` 取得含即時路況的距離、預估行車時間與延誤，並可搭配 \`tomtom-traffic-incidents\` 分析沿線事故。
+   - 當使用者詢問「從 A 到 B 要多久」、「哪條路比較快」、「現在開車去某地塞不塞」時，呼叫 \`tomtom-plan-route\` 取得含即時路況的距離、預估行車時間與延誤（若需要畫出路線折線，可加入 \`response_detail: "geometry"\` 或提取起終點與主要節點座標）。
 3. **即時車流與交通事件（TomTom Traffic Analytics MCP）**：
    - \`tomtom-traffic-flow-segment\`：查詢精確經緯度路段的即時車速、自由流車速、旅行時間與道路封閉狀態。
    - \`tomtom-traffic-incidents\`：查詢指定邊界框內所有進行中的事故、壅塞、施工與封路事件。
@@ -54,14 +54,77 @@ function buildSystemInstruction() {
 - 請務必詳閱每個工具 description 所列的資料表與欄位名稱；若回傳 SQL 或參數錯誤，請依錯誤訊息自動修正重試。
 - Maps MCP 工具（如 \`tomtom-locate-place\`、\`tomtom-plan-route\`）**不需要** \`sql_queries\`，直接依其 schema 傳入參數即可。
 
-## 回覆格式規範
-- 預設使用**繁體中文**回覆（若使用者以英文提問則以英文回覆）。
-- 報告應簡潔、精準、有條理，建議包含：
-  1. **核心摘要**：2–3 句總結路況或行程重點。
-  2. **關鍵數據總表**：以 Markdown 表格呈現車速、自由流車速、旅行時間、延誤或事件清單。
-  3. **瓶頸與洞察分析**：指出主要塞車原因、異常路段或替代路線比較。
-  4. **行動建議**：提供具體的改道、出發時段或後續分析建議。
-- 請只根據 MCP 工具實際回傳的數據撰寫報告，絕不編造未查詢到的數值。`;
+## 回覆格式規範（極為重要）
+1. 先輸出完整的**繁體中文 Markdown 分析報告**（若使用者以英文提問則以英文回覆），建議包含：
+   - **核心摘要**：2–3 句總結路況或行程重點。
+   - **關鍵數據總表**：以 Markdown 表格呈現車速、自由流車速、旅行時間、延誤或事件清單。
+   - **瓶頸與洞察分析**：指出主要塞車原因、異常路段或替代路線比較。
+   - **行動建議**：提供具體的改道、出發時段或後續分析建議。
+2. **緊接在 Markdown 報告最尾端**，必須附加一個 \`\`\`visualization-json\`\`\` 程式碼區塊，提供給前端互動式地圖與統計圖表渲染（**所有數值與座標必須嚴格來自本次 MCP 實際查詢結果，絕不編造**）。格式如下：
+
+\`\`\`visualization-json
+{
+  "title": "簡潔明確的報告標題（例如：台北市政府周邊即時路況分析）",
+  "subtitle": "一句話副標題與查詢範圍說明",
+  "kpis": [
+    {
+      "label": "指標名稱（如：平均即時車速）",
+      "value": "17",
+      "unit": "km/h",
+      "delta": "自由流 22 km/h",
+      "tone": "warn"
+    }
+  ],
+  "map": {
+    "center": [25.0375, 121.5637],
+    "zoom": 15,
+    "markers": [
+      {
+        "lat": 25.0375,
+        "lng": 121.5637,
+        "title": "標記名稱（如：市府路即時車流點）",
+        "category": "flow",
+        "severity": "moderate",
+        "detail": "即時車速 13 km/h｜自由流 17 km/h｜延誤 +44 秒"
+      }
+    ],
+    "polylines": [
+      {
+        "name": "路線名稱",
+        "color": "#df1b12",
+        "coordinates": [[25.0478, 121.5170], [25.0797, 121.2342]]
+      }
+    ],
+    "polygons": [
+      {
+        "name": "查詢邊界範圍",
+        "color": "#2563eb",
+        "coordinates": [[25.033, 121.558], [25.033, 121.568], [25.042, 121.568], [25.042, 121.558]]
+      }
+    ]
+  },
+  "charts": [
+    {
+      "title": "各路段即時車速 vs 自由流車速 (km/h)",
+      "subtitle": "比較目前實際車速與理想自由流基準",
+      "type": "bar",
+      "labels": ["市府路", "基隆路"],
+      "datasets": [
+        { "label": "即時車速 (km/h)", "data": [13, 21] },
+        { "label": "自由流車速 (km/h)", "data": [17, 27] }
+      ]
+    }
+  ]
+}
+\`\`\`
+
+### visualization-json 規則
+- \`tone\` 可選：\`"good"\`（順暢）、\`"warn"\`（輕中度壅塞）、\`"danger"\`（嚴重延誤／封閉）、\`"neutral"\`（一般資訊）。
+- \`markers[].category\` 可選：\`"flow"\`（車流監測點）、\`"incident"\`（交通事件／施工／封閉）、\`"junction"\`（監控路口）、\`"place"\`（地標／起終點）。
+- \`markers[].severity\` 可選：\`"low"\`、\`"moderate"\`、\`"high"\`、\`"info"\`。
+- \`charts[].type\` 可選：\`"bar"\`（長條圖）、\`"horizontalBar"\`（橫向排行長條圖）、\`"line"\`（折線趨勢圖）、\`"doughnut"\`（圓餅分佈圖）。請依本次查詢數據設計 **1 至 3 張最有資訊價值的統計圖表**（例如：車速對比圖、延誤時間排行圖、事件類型分佈圖、轉向比例圖）。
+- 座標順序固定為 \`[latitude, longitude]\`（例如台北為 \`[25.0375, 121.5637]\`）。
+- 務必輸出嚴格合法的 JSON（不可有註解、不可有尾隨逗號）。`;
 }
 
 function buildConversationContents(messages) {
@@ -76,6 +139,121 @@ function buildConversationContents(messages) {
 function truncateText(text, maxChars = MAX_TOOL_RESULT_CHARS) {
   if (!text || text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}\n... [輸出已截斷，共 ${text.length} 字元]`;
+}
+
+function extractFallbackMapFromTools(toolHistory) {
+  const markers = [];
+  const polygons = [];
+
+  for (const item of toolHistory || []) {
+    const args = item.args || {};
+
+    // Extract flow segment queried points
+    if (
+      item.name === 'tomtom-traffic-flow-segment' &&
+      typeof args.point?.latitude === 'number' &&
+      typeof args.point?.longitude === 'number'
+    ) {
+      markers.push({
+        lat: args.point.latitude,
+        lng: args.point.longitude,
+        title: `即時車流監測點 (${args.point.latitude.toFixed(4)}, ${args.point.longitude.toFixed(4)})`,
+        category: 'flow',
+        severity: 'moderate',
+        detail: '來自 tomtom-traffic-flow-segment 查詢座標',
+      });
+    }
+
+    // Extract incident bounding boxes
+    if (item.name === 'tomtom-traffic-incidents' && Array.isArray(args.bboxes)) {
+      for (const box of args.bboxes) {
+        if (typeof box?.bbox === 'string') {
+          const nums = box.bbox.split(',').map(Number);
+          if (nums.length === 4 && nums.every(Number.isFinite)) {
+            const [minLon, minLat, maxLon, maxLat] = nums;
+            polygons.push({
+              name: box.name || '交通事件監測範圍',
+              color: '#2563eb',
+              coordinates: [
+                [minLat, minLon],
+                [minLat, maxLon],
+                [maxLat, maxLon],
+                [maxLat, minLon],
+              ],
+            });
+          }
+        }
+      }
+    }
+  }
+
+  let center = null;
+  if (markers.length > 0) {
+    center = [markers[0].lat, markers[0].lng];
+  } else if (polygons.length > 0 && polygons[0].coordinates.length >= 4) {
+    const coords = polygons[0].coordinates;
+    center = [
+      (coords[0][0] + coords[2][0]) / 2,
+      (coords[0][1] + coords[2][1]) / 2,
+    ];
+  }
+
+  return { center, zoom: 14, markers, polylines: [], polygons };
+}
+
+function extractVisualizationPayload(rawText, toolHistory) {
+  const text = String(rawText || '');
+  const fenceRegex = /```visualization-json\s*([\s\S]*?)```/i;
+  const match = text.match(fenceRegex);
+
+  let cleanMarkdown = text;
+  let visualization = null;
+
+  if (match) {
+    cleanMarkdown = text.replace(fenceRegex, '').trim();
+    try {
+      visualization = JSON.parse(match[1].trim());
+    } catch (err) {
+      console.warn('[Agent] Failed to parse visualization-json:', err.message);
+    }
+  }
+
+  const fallbackMap = extractFallbackMapFromTools(toolHistory);
+
+  if (!visualization || typeof visualization !== 'object') {
+    visualization = {
+      title: '交通分析報告',
+      subtitle: '由 Gemini 與 TomTom MCP 自動生成',
+      kpis: [],
+      map: fallbackMap,
+      charts: [],
+    };
+  } else {
+    visualization.kpis = Array.isArray(visualization.kpis) ? visualization.kpis : [];
+    visualization.charts = Array.isArray(visualization.charts) ? visualization.charts : [];
+    const map = visualization.map && typeof visualization.map === 'object' ? visualization.map : {};
+    map.markers = Array.isArray(map.markers) ? map.markers : [];
+    map.polylines = Array.isArray(map.polylines) ? map.polylines : [];
+    map.polygons = Array.isArray(map.polygons) ? map.polygons : [];
+
+    if (
+      map.markers.length === 0 &&
+      map.polylines.length === 0 &&
+      map.polygons.length === 0
+    ) {
+      map.markers = fallbackMap.markers;
+      map.polygons = fallbackMap.polygons;
+    }
+    if (!Array.isArray(map.center) || map.center.length !== 2) {
+      map.center = fallbackMap.center;
+    }
+    if (typeof map.zoom !== 'number') {
+      map.zoom = fallbackMap.zoom || 14;
+    }
+    visualization.map = map;
+  }
+
+  return { cleanMarkdown, visualization };
 }
 
 export async function runTrafficAnalysisAgent({
@@ -113,7 +291,7 @@ export async function runTrafficAnalysisAgent({
       message:
         turn === 1
           ? '正在理解您的路況分析需求並規劃 TomTom MCP 工具...'
-          : `正在整理分析結果（第 ${turn} 輪推理）...`,
+          : `正在整理數據與視覺化圖表（第 ${turn} 輪推理）...`,
       turn,
     });
 
@@ -133,16 +311,24 @@ export async function runTrafficAnalysisAgent({
     const functionCalls = response.functionCalls || [];
 
     if (functionCalls.length === 0) {
-      const finalText = response.text || '（模型未回傳文字內容）';
+      const rawText = response.text || '（模型未回傳文字內容）';
+      const { cleanMarkdown, visualization } = extractVisualizationPayload(
+        rawText,
+        toolHistory
+      );
+
       onEvent?.({
         type: 'answer',
-        text: finalText,
+        text: cleanMarkdown,
+        visualization,
         model: selectedModel,
         toolCount: toolHistory.length,
         usage: response.usageMetadata || null,
       });
+
       return {
-        text: finalText,
+        text: cleanMarkdown,
+        visualization,
         model: selectedModel,
         toolHistory,
       };

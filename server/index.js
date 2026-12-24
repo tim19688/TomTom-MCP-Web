@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { mcpManager } from './mcpClient.js';
 import { runTrafficAnalysisAgent } from './agent.js';
+import { reportStore } from './reportStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,6 +62,108 @@ app.post('/api/mcp/reconnect', async (req, res) => {
   }
 });
 
+// Report Management Endpoints (Page 1 -> Page 2 Report Flow)
+app.get('/api/reports', (_req, res) => {
+  res.json({
+    ok: true,
+    reports: reportStore.listSummaries(12),
+  });
+});
+
+app.post('/api/reports', (req, res) => {
+  const { query, model } = req.body || {};
+  if (typeof query !== 'string' || !query.trim()) {
+    return res.status(400).json({ ok: false, error: '請輸入要查詢的路況分析內容' });
+  }
+  const report = reportStore.create({
+    query: query.trim(),
+    model: typeof model === 'string' && model.trim() ? model.trim() : undefined,
+  });
+  res.status(201).json({ ok: true, report });
+});
+
+app.get('/api/reports/:id', (req, res) => {
+  const report = reportStore.get(req.params.id);
+  if (!report) {
+    return res.status(404).json({ ok: false, error: '找不到此分析報告，可能已被清除。' });
+  }
+  res.json({ ok: true, report });
+});
+
+app.delete('/api/reports/:id', (req, res) => {
+  const removed = reportStore.remove(req.params.id);
+  res.json({ ok: removed });
+});
+
+app.post('/api/reports/:id/run', async (req, res) => {
+  const report = reportStore.get(req.params.id);
+  if (!report) {
+    return res.status(404).json({ ok: false, error: '找不到此分析報告' });
+  }
+
+  const { geminiApiKey, model } = req.body || {};
+  const activeModel = (model || report.model || process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  });
+
+  const sendEvent = (payload) => {
+    if (res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  reportStore.update(report.id, {
+    status: 'running',
+    model: activeModel,
+    error: null,
+  });
+
+  try {
+    const result = await runTrafficAnalysisAgent({
+      messages: [{ role: 'user', content: report.query }],
+      model: activeModel,
+      geminiApiKey,
+      signal: abortController.signal,
+      onEvent: sendEvent,
+    });
+
+    reportStore.update(report.id, {
+      status: 'completed',
+      model: result.model,
+      completedAt: new Date().toISOString(),
+      reportMarkdown: result.text,
+      visualization: result.visualization,
+      toolHistory: result.toolHistory,
+      error: null,
+    });
+
+    sendEvent({ type: 'done', reportId: report.id });
+  } catch (error) {
+    const message = error.message || '分析過程發生未預期的錯誤';
+    reportStore.update(report.id, {
+      status: 'error',
+      error: message,
+    });
+    if (!abortController.signal.aborted) {
+      sendEvent({ type: 'error', message });
+    }
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+// Direct Chat SSE Endpoint (backward compatible)
 app.post('/api/chat', async (req, res) => {
   const { messages, model, geminiApiKey } = req.body || {};
 
@@ -74,8 +177,10 @@ app.post('/api/chat', async (req, res) => {
   res.flushHeaders?.();
 
   const abortController = new AbortController();
-  req.on('close', () => {
-    abortController.abort();
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
   });
 
   const sendEvent = (payload) => {
@@ -106,12 +211,66 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
+// TomTom Map Display & Live Traffic Tile Proxy (keeps TOMTOM_API_KEY server-side)
+app.get('/api/tiles/map/:z/:x/:y', async (req, res) => {
+  const { z, x, y } = req.params;
+  const key = mcpManager.activeKeys.tomtomApiKey || process.env.TOMTOM_API_KEY || '';
+  if (!/^\d+$/.test(z) || !/^\d+$/.test(x) || !/^\d+$/.test(y)) {
+    return res.status(400).end();
+  }
+
+  const upstream =
+    key && !key.startsWith('your_')
+      ? `https://api.tomtom.com/map/1/tile/basic/main/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&language=zh-TW&tileSize=256`
+      : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+
+  try {
+    const tileRes = await fetch(upstream, {
+      headers: { 'User-Agent': 'TomTom-MCP-Web/1.0' },
+    });
+    if (!tileRes.ok) {
+      return res.status(tileRes.status).end();
+    }
+    res.setHeader('Content-Type', tileRes.headers.get('content-type') || 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    const buf = Buffer.from(await tileRes.arrayBuffer());
+    res.send(buf);
+  } catch {
+    res.status(502).end();
+  }
+});
+
+app.get('/api/tiles/traffic/:z/:x/:y', async (req, res) => {
+  const { z, x, y } = req.params;
+  const key = mcpManager.activeKeys.tomtomApiKey || process.env.TOMTOM_API_KEY || '';
+  if (!/^\d+$/.test(z) || !/^\d+$/.test(x) || !/^\d+$/.test(y) || !key || key.startsWith('your_')) {
+    return res.status(204).end();
+  }
+
+  const upstream = `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&tileSize=256&thickness=6`;
+  try {
+    const tileRes = await fetch(upstream);
+    if (!tileRes.ok) {
+      return res.status(204).end();
+    }
+    res.setHeader('Content-Type', tileRes.headers.get('content-type') || 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    const buf = Buffer.from(await tileRes.arrayBuffer());
+    res.send(buf);
+  } catch {
+    res.status(204).end();
+  }
+});
+
+app.get('/report', (_req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'report.html'));
+});
+
 app.get('*', (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
 async function startServer() {
-  // Connect to TomTom MCP on startup (non-fatal if keys are configured later)
   try {
     await mcpManager.connect();
   } catch (error) {

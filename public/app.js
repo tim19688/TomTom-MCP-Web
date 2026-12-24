@@ -1,28 +1,24 @@
-import { renderMarkdown } from './markdown.js';
-
 const state = {
-  messages: [], // { role: 'user' | 'assistant', content: string }
   serverStatus: null,
   model: sessionStorage.getItem('gemini_model') || 'gemini-3-flash-preview',
   geminiApiKey: sessionStorage.getItem('gemini_api_key') || '',
-  isStreaming: false,
-  abortController: null,
+  submitting: false,
 };
 
 const els = {
   mcpStatusBtn: document.getElementById('mcpStatusBtn'),
   mcpStatusDot: document.getElementById('mcpStatusDot'),
   mcpStatusText: document.getElementById('mcpStatusText'),
-  newChatBtn: document.getElementById('newChatBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
-  welcomeView: document.getElementById('welcomeView'),
-  promptGrid: document.getElementById('promptGrid'),
-  messagesList: document.getElementById('messagesList'),
-  chatForm: document.getElementById('chatForm'),
+  queryForm: document.getElementById('queryForm'),
   promptInput: document.getElementById('promptInput'),
+  openInNewTab: document.getElementById('openInNewTab'),
   composerMeta: document.getElementById('composerMeta'),
-  sendBtn: document.getElementById('sendBtn'),
-  stopBtn: document.getElementById('stopBtn'),
+  submitQueryBtn: document.getElementById('submitQueryBtn'),
+  homeErrorBox: document.getElementById('homeErrorBox'),
+  promptGrid: document.getElementById('promptGrid'),
+  historySection: document.getElementById('historySection'),
+  historyList: document.getElementById('historyList'),
   mcpModal: document.getElementById('mcpModal'),
   mcpModalSub: document.getElementById('mcpModalSub'),
   mcpKeyBadges: document.getElementById('mcpKeyBadges'),
@@ -49,16 +45,29 @@ function escapeHtml(text) {
     .replaceAll('"', '&quot;');
 }
 
-function autoResizeTextarea() {
-  els.promptInput.style.height = 'auto';
-  els.promptInput.style.height = `${Math.min(els.promptInput.scrollHeight, 180)}px`;
+function formatTime(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString('zh-TW', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 }
 
-function scrollToBottom() {
-  window.scrollTo({
-    top: document.documentElement.scrollHeight,
-    behavior: 'smooth',
-  });
+function showError(msg) {
+  if (!msg) {
+    els.homeErrorBox.classList.add('hidden');
+    els.homeErrorBox.textContent = '';
+    return;
+  }
+  els.homeErrorBox.textContent = msg;
+  els.homeErrorBox.classList.remove('hidden');
 }
 
 function openModal(modalEl) {
@@ -67,6 +76,19 @@ function openModal(modalEl) {
 
 function closeModal(modalEl) {
   modalEl.classList.add('hidden');
+}
+
+function setEnvBadge(badgeEl, hasServer, hasSession) {
+  if (hasSession) {
+    badgeEl.textContent = '已由瀏覽器暫存';
+    badgeEl.className = 'env-badge ok';
+  } else if (hasServer) {
+    badgeEl.textContent = '已由伺服器載入';
+    badgeEl.className = 'env-badge ok';
+  } else {
+    badgeEl.textContent = '尚未設定';
+    badgeEl.className = 'env-badge missing';
+  }
 }
 
 async function fetchStatus() {
@@ -80,7 +102,7 @@ async function fetchStatus() {
     }
 
     renderStatusUI();
-  } catch (err) {
+  } catch {
     els.mcpStatusDot.className = 'status-dot error';
     els.mcpStatusText.textContent = '無法連線伺服器';
   }
@@ -110,7 +132,7 @@ function renderStatusUI() {
   const modelLabel = modelNames[state.model] || state.model;
   els.composerMeta.textContent = `${modelLabel} · TomTom MCP (${mcp.toolCount || 0} 工具)`;
 
-  // Populate MCP Modal
+  // MCP Modal
   const servers = mcp.servers || [];
   const connectedServers = servers.filter((s) => s.status === 'connected').length;
   els.mcpModalSub.textContent =
@@ -161,7 +183,7 @@ function renderStatusUI() {
     })
     .join('');
 
-  // Populate Settings Modal
+  // Settings Modal
   els.modelSelect.value = state.model;
   els.geminiKeyInput.value = state.geminiApiKey;
 
@@ -175,326 +197,104 @@ function renderStatusUI() {
   }
 }
 
-function setEnvBadge(badgeEl, hasServer, hasSession) {
-  if (hasSession) {
-    badgeEl.textContent = '已由瀏覽器暫存';
-    badgeEl.className = 'env-badge ok';
-  } else if (hasServer) {
-    badgeEl.textContent = '已由伺服器載入';
-    badgeEl.className = 'env-badge ok';
-  } else {
-    badgeEl.textContent = '尚未設定';
-    badgeEl.className = 'env-badge missing';
+async function fetchHistory() {
+  try {
+    const res = await fetch('/api/reports');
+    const data = await res.json();
+    const reports = data.reports || [];
+    if (reports.length === 0) {
+      els.historySection.classList.add('hidden');
+      return;
+    }
+
+    els.historySection.classList.remove('hidden');
+    els.historyList.innerHTML = reports
+      .map((r) => {
+        const statusMap = {
+          completed: { text: '已完成', cls: 'ok' },
+          running: { text: '分析中', cls: 'running' },
+          pending: { text: '待執行', cls: 'running' },
+          error: { text: '失敗', cls: 'err' },
+        };
+        const st = statusMap[r.status] || statusMap.pending;
+        const metaParts = [
+          formatTime(r.createdAt),
+          r.toolCount ? `${r.toolCount} 次 MCP` : null,
+          r.hasMap ? '互動地圖' : null,
+          r.chartCount ? `${r.chartCount} 張圖表` : null,
+        ].filter(Boolean);
+
+        return `
+          <a class="history-card" href="/report.html?id=${encodeURIComponent(r.id)}">
+            <div class="history-card-main">
+              <div class="history-card-title">${escapeHtml(r.title)}</div>
+              <div class="history-card-query">${escapeHtml(r.query)}</div>
+            </div>
+            <div class="history-card-meta">
+              <span class="trace-badge ${st.cls}">${st.text}</span>
+              <span class="history-time">${escapeHtml(metaParts.join(' · '))}</span>
+            </div>
+          </a>
+        `;
+      })
+      .join('');
+  } catch {
+    // non-fatal
   }
 }
 
-function appendUserMessage(text) {
-  els.welcomeView.classList.add('hidden');
+async function startVisualReport(rawQuery) {
+  const query = rawQuery.trim();
+  if (!query || state.submitting) return;
 
-  const wrapper = document.createElement('div');
-  wrapper.className = 'msg-user';
-
-  const bubble = document.createElement('div');
-  bubble.className = 'msg-user-bubble';
-  bubble.textContent = text;
-
-  wrapper.appendChild(bubble);
-  els.messagesList.appendChild(wrapper);
-  scrollToBottom();
-}
-
-function createAssistantTurnUI() {
-  const wrapper = document.createElement('article');
-  wrapper.className = 'msg-assistant';
-
-  // MCP Trace Accordion
-  const tracePanel = document.createElement('div');
-  tracePanel.className = 'trace-panel open';
-  tracePanel.innerHTML = `
-    <button type="button" class="trace-header" aria-expanded="true">
-      <span class="trace-header-left">
-        <span class="trace-spinner" data-role="indicator"></span>
-        <span data-role="summary">正在連線並規劃 TomTom MCP 工具...</span>
-      </span>
-      <svg class="trace-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M6 9l6 6 6-6" />
-      </svg>
-    </button>
-    <div class="trace-body" data-role="steps"></div>
-  `;
-
-  const headerBtn = tracePanel.querySelector('.trace-header');
-  headerBtn.addEventListener('click', () => {
-    const isOpen = tracePanel.classList.toggle('open');
-    headerBtn.setAttribute('aria-expanded', String(isOpen));
-  });
-
-  const contentSlot = document.createElement('div');
-
-  wrapper.appendChild(tracePanel);
-  wrapper.appendChild(contentSlot);
-  els.messagesList.appendChild(wrapper);
-  scrollToBottom();
-
-  const stepsMap = new Map();
-  let totalDurationMs = 0;
-
-  return {
-    setStatus(message) {
-      const summaryEl = tracePanel.querySelector('[data-role="summary"]');
-      summaryEl.textContent = message;
-    },
-
-    addToolStart(evt) {
-      const stepsEl = tracePanel.querySelector('[data-role="steps"]');
-      const stepEl = document.createElement('div');
-      stepEl.className = 'trace-step';
-
-      const argsPretty = JSON.stringify(evt.args || {}, null, 2);
-      const sqlBlock = evt.args?.sql_queries
-        ? `<details class="trace-details" open>
-             <summary>自動生成的 DuckDB SQL 查詢</summary>
-             <pre class="trace-code">${escapeHtml(JSON.stringify(evt.args.sql_queries, null, 2))}</pre>
-           </details>`
-        : '';
-
-      stepEl.innerHTML = `
-        <div class="trace-step-top">
-          <span class="trace-tool-name">${escapeHtml(evt.name)}</span>
-          <span class="trace-step-meta">
-            <span class="trace-badge running" data-role="badge">執行中</span>
-            <span class="trace-duration" data-role="duration"></span>
-          </span>
-        </div>
-        ${sqlBlock}
-        <details class="trace-details">
-          <summary>完整輸入參數</summary>
-          <pre class="trace-code">${escapeHtml(argsPretty)}</pre>
-        </details>
-        <div data-role="output"></div>
-      `;
-
-      stepsEl.appendChild(stepEl);
-      stepsMap.set(evt.id, stepEl);
-
-      const summaryEl = tracePanel.querySelector('[data-role="summary"]');
-      summaryEl.textContent = `正在呼叫 ${evt.name}...`;
-      scrollToBottom();
-    },
-
-    updateToolEnd(evt) {
-      const stepEl = stepsMap.get(evt.id);
-      if (!stepEl) return;
-
-      totalDurationMs += evt.durationMs || 0;
-
-      const badge = stepEl.querySelector('[data-role="badge"]');
-      badge.textContent = evt.ok ? '成功' : '失敗';
-      badge.className = `trace-badge ${evt.ok ? 'ok' : 'err'}`;
-
-      const durationEl = stepEl.querySelector('[data-role="duration"]');
-      durationEl.textContent = `${evt.durationMs ?? 0} ms`;
-
-      const outputSlot = stepEl.querySelector('[data-role="output"]');
-      const previewText = evt.data
-        ? JSON.stringify(evt.data, null, 2).slice(0, 2400)
-        : (evt.preview || '').slice(0, 2400);
-
-      outputSlot.innerHTML = `
-        <details class="trace-details">
-          <summary>MCP 回傳資料預覽</summary>
-          <pre class="trace-code">${escapeHtml(previewText || '（無回傳內容）')}</pre>
-        </details>
-      `;
-      scrollToBottom();
-    },
-
-    finishWithAnswer(evt) {
-      const indicator = tracePanel.querySelector('[data-role="indicator"]');
-      const check = document.createElement('span');
-      check.className = 'trace-check';
-      check.textContent = '✓';
-      indicator.replaceWith(check);
-
-      const toolCount = stepsMap.size;
-      const summaryEl = tracePanel.querySelector('[data-role="summary"]');
-      if (toolCount > 0) {
-        const sec = (totalDurationMs / 1000).toFixed(2);
-        summaryEl.textContent = `已完成 ${toolCount} 項 TomTom MCP 查詢 · 耗時 ${sec}s（點擊展開紀錄）`;
-        tracePanel.classList.remove('open');
-        headerBtn.setAttribute('aria-expanded', 'false');
-      } else {
-        summaryEl.textContent = '已完成分析（未呼叫外部 MCP 工具）';
-        tracePanel.classList.remove('open');
-        headerBtn.setAttribute('aria-expanded', 'false');
-      }
-
-      const card = document.createElement('div');
-      card.className = 'report-card';
-
-      const reportBody = document.createElement('div');
-      reportBody.className = 'report-content';
-      reportBody.innerHTML = renderMarkdown(evt.text || '');
-
-      const footer = document.createElement('div');
-      footer.className = 'report-footer';
-      footer.innerHTML = `
-        <span>${escapeHtml(evt.model || state.model)} · ${toolCount} 次 MCP 呼叫</span>
-        <button type="button" class="copy-btn">複製報告</button>
-      `;
-
-      const copyBtn = footer.querySelector('.copy-btn');
-      copyBtn.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(evt.text || '');
-          copyBtn.textContent = '已複製';
-          setTimeout(() => {
-            copyBtn.textContent = '複製報告';
-          }, 1600);
-        } catch {
-          copyBtn.textContent = '複製失敗';
-        }
-      });
-
-      card.appendChild(reportBody);
-      card.appendChild(footer);
-      contentSlot.appendChild(card);
-      scrollToBottom();
-    },
-
-    finishWithError(message) {
-      const indicator = tracePanel.querySelector('[data-role="indicator"]');
-      if (indicator) {
-        const dot = document.createElement('span');
-        dot.className = 'status-dot error';
-        indicator.replaceWith(dot);
-      }
-
-      const summaryEl = tracePanel.querySelector('[data-role="summary"]');
-      summaryEl.textContent = '分析中斷';
-
-      const errBox = document.createElement('div');
-      errBox.className = 'error-banner';
-      errBox.textContent = message || '發生未知錯誤';
-      contentSlot.appendChild(errBox);
-      scrollToBottom();
-    },
-  };
-}
-
-function setStreamingUI(streaming) {
-  state.isStreaming = streaming;
-  els.sendBtn.disabled = streaming;
-  els.promptInput.disabled = streaming;
-  els.stopBtn.classList.toggle('hidden', !streaming);
-}
-
-async function sendPrompt(rawText) {
-  const text = rawText.trim();
-  if (!text || state.isStreaming) return;
-
-  els.promptInput.value = '';
-  autoResizeTextarea();
-
-  state.messages.push({ role: 'user', content: text });
-  appendUserMessage(text);
-
-  const turnUI = createAssistantTurnUI();
-  const controller = new AbortController();
-  state.abortController = controller;
-  setStreamingUI(true);
-
-  let assistantReply = '';
+  showError('');
+  state.submitting = true;
+  els.submitQueryBtn.disabled = true;
+  const originalLabel = els.submitQueryBtn.querySelector('span').textContent;
+  els.submitQueryBtn.querySelector('span').textContent = '建立報告頁中...';
 
   try {
-    const response = await fetch('/api/chat', {
+    const res = await fetch('/api/reports', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        messages: state.messages,
+        query,
         model: state.model,
-        geminiApiKey: state.geminiApiKey || undefined,
       }),
-      signal: controller.signal,
     });
-
-    if (!response.ok || !response.body) {
-      const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.error || `HTTP ${response.status}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok || !data.report?.id) {
+      throw new Error(data.error || '建立分析報告失敗');
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop() || '';
-
-      for (const part of parts) {
-        const line = part
-          .split('\n')
-          .find((l) => l.startsWith('data: '));
-        if (!line) continue;
-
-        let evt;
-        try {
-          evt = JSON.parse(line.slice(6));
-        } catch {
-          continue;
-        }
-
-        if (evt.type === 'status') {
-          turnUI.setStatus(evt.message);
-        } else if (evt.type === 'tool_start') {
-          turnUI.addToolStart(evt);
-        } else if (evt.type === 'tool_end') {
-          turnUI.updateToolEnd(evt);
-        } else if (evt.type === 'answer') {
-          assistantReply = evt.text || '';
-          turnUI.finishWithAnswer(evt);
-        } else if (evt.type === 'error') {
-          turnUI.finishWithError(evt.message);
-        }
-      }
-    }
-
-    if (assistantReply) {
-      state.messages.push({ role: 'assistant', content: assistantReply });
+    const reportUrl = `/report.html?id=${encodeURIComponent(data.report.id)}`;
+    if (els.openInNewTab.checked) {
+      window.open(reportUrl, '_blank', 'noopener');
+      els.promptInput.value = '';
+      await fetchHistory();
+    } else {
+      window.location.href = reportUrl;
     }
   } catch (err) {
-    if (err.name === 'AbortError') {
-      turnUI.finishWithError('已停止本次分析。');
-    } else {
-      turnUI.finishWithError(err.message || '連線失敗，請稍後再試。');
-    }
+    showError(err.message || '無法建立分析任務，請稍後再試。');
   } finally {
-    state.abortController = null;
-    setStreamingUI(false);
-    els.promptInput.focus();
+    state.submitting = false;
+    els.submitQueryBtn.disabled = false;
+    els.submitQueryBtn.querySelector('span').textContent = originalLabel;
   }
 }
 
 // Event Listeners
-els.chatForm.addEventListener('submit', (e) => {
+els.queryForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  sendPrompt(els.promptInput.value);
+  startVisualReport(els.promptInput.value);
 });
 
-els.promptInput.addEventListener('input', autoResizeTextarea);
 els.promptInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    sendPrompt(els.promptInput.value);
+    startVisualReport(els.promptInput.value);
   }
-});
-
-els.stopBtn.addEventListener('click', () => {
-  state.abortController?.abort();
 });
 
 els.promptGrid.addEventListener('click', (e) => {
@@ -502,18 +302,8 @@ els.promptGrid.addEventListener('click', (e) => {
   if (!card) return;
   const prompt = card.getAttribute('data-prompt');
   if (prompt) {
-    sendPrompt(prompt);
+    startVisualReport(prompt);
   }
-});
-
-els.newChatBtn.addEventListener('click', () => {
-  if (state.isStreaming) {
-    state.abortController?.abort();
-  }
-  state.messages = [];
-  els.messagesList.innerHTML = '';
-  els.welcomeView.classList.remove('hidden');
-  els.promptInput.focus();
 });
 
 els.mcpStatusBtn.addEventListener('click', async () => {
@@ -602,3 +392,4 @@ document.addEventListener('keydown', (e) => {
 
 // Init
 fetchStatus();
+fetchHistory();

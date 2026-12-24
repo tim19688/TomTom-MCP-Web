@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TomTom Traffic AI — 自然語言路況分析</title>
-  <meta name="description" content="透過自然語言提問，由 Google Gemini 自動理解並串接 TomTom Traffic Analytics MCP 進行即時車流、事故、路口與路線交通分析。" />
+  <meta name="description" content="輸入自然語言路況分析需求，由 Google Gemini 串接 TomTom 雙 MCP Server，並以專屬互動式地圖與統計圖表報告頁完整呈現分析結果。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -15,25 +15,19 @@
     <!-- Top Header -->
     <header class="top-bar">
       <div class="top-bar-inner">
-        <div class="brand">
+        <a href="/" class="brand">
           <span class="brand-mark" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <path d="M12 2L20 20L12 16.2L4 20L12 2Z" fill="currentColor" />
             </svg>
           </span>
           <span class="brand-name">TomTom Traffic AI</span>
-        </div>
+        </a>
 
         <div class="top-actions">
           <button type="button" id="mcpStatusBtn" class="status-chip" title="檢視 TomTom MCP 連線與工具清單">
             <span class="status-dot" id="mcpStatusDot"></span>
             <span id="mcpStatusText">檢查 MCP 連線...</span>
-          </button>
-          <button type="button" id="newChatBtn" class="icon-text-btn" title="開始新對話">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            <span>新對話</span>
           </button>
           <button type="button" id="settingsBtn" class="icon-text-btn" title="API 金鑰與模型設定">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -46,26 +40,57 @@
       </div>
     </header>
 
-    <!-- Main Chat Area -->
-    <main class="chat-stage" id="chatStage">
-      <div class="chat-container">
-        <!-- Empty Welcome View -->
-        <section class="welcome-view" id="welcomeView" aria-label="開始交通分析">
-          <div class="welcome-header">
-            <h1>自然語言路況分析</h1>
-            <p class="welcome-subtitle">
-              輸入您想了解的即時車流、交通事件、路線延誤或路口歷史趨勢，系統將自動透過 TomTom MCP 執行查詢並生成結構化報告。
-            </p>
-          </div>
+    <!-- Main Query Entry Stage (Page 1) -->
+    <main class="home-stage">
+      <div class="home-container">
+        <section class="hero-block" aria-label="開始交通分析">
+          <h1>自然語言路況分析</h1>
+          <p class="welcome-subtitle">
+            輸入您想查詢的路況、路徑或區域交通需求，系統將透過 TomTom 雙 MCP 自動執行分析，並於專屬視覺化報告頁以互動地圖、統計圖表與完整洞察呈現。
+          </p>
 
+          <!-- Primary Query Composer -->
+          <form id="queryForm" class="hero-composer">
+            <textarea
+              id="promptInput"
+              rows="3"
+              placeholder="請輸入您想查詢的交通分析需求，例如：幫我查詢台北市政府周遭道路目前的即時交通狀況、平均旅行時間與周邊交通事件..."
+              aria-label="輸入路況分析需求"
+            ></textarea>
+            <div class="hero-composer-footer">
+              <div class="composer-left-meta">
+                <span class="composer-meta" id="composerMeta">Gemini 3 Flash · TomTom MCP</span>
+                <label class="new-tab-toggle" title="勾選後將於新瀏覽器分頁開啟視覺化報告頁">
+                  <input type="checkbox" id="openInNewTab" />
+                  <span>在新分頁開啟報告</span>
+                </label>
+              </div>
+              <button type="submit" id="submitQueryBtn" class="btn-analyze">
+                <span>開始視覺化分析</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 12h14M13 5l7 7-7 7" />
+                </svg>
+              </button>
+            </div>
+          </form>
+
+          <div class="inline-error hidden" id="homeErrorBox"></div>
+        </section>
+
+        <!-- Quick Starter Templates -->
+        <section class="section-block" aria-label="快速分析範例">
+          <div class="section-head">
+            <h2>快速查詢範例</h2>
+            <span class="section-hint">點擊即自動進入視覺化報告頁</span>
+          </div>
           <div class="prompt-grid" id="promptGrid">
             <button type="button" class="prompt-card" data-prompt="規劃現在從台北車站開車到桃園機場第一航廈的最佳路線、預估行車時間，並分析沿線即時交通事件。">
               <span class="prompt-tag">路徑規劃 × 即時路況</span>
               <span class="prompt-text">規劃台北車站到桃園機場的即時行車路線、預估時間與沿線事件</span>
             </button>
-            <button type="button" class="prompt-card" data-prompt="幫我定位台北市政府周邊道路，分析目前的即時車速、平均旅行時間與信義區進行中的交通事件。">
+            <button type="button" class="prompt-card" data-prompt="幫我查詢台北市政府周遭道路目前的交通即時狀況、平均旅行時間與信義區進行中的交通事件。">
               <span class="prompt-tag">精準定位 × 即時車流</span>
-              <span class="prompt-text">定位台北市政府周邊道路，分析即時車速、旅行時間與周邊事件</span>
+              <span class="prompt-text">查詢台北市政府周邊即時車速、旅行時間與信義區交通事件</span>
             </button>
             <button type="button" class="prompt-card" data-prompt="列出我 MOVE Portal 中目前延誤最嚴重的前 5 條監控路線，並針對最塞車的路線分析各路段瓶頸。">
               <span class="prompt-tag">路線監控</span>
@@ -78,37 +103,16 @@
           </div>
         </section>
 
-        <!-- Conversation Thread -->
-        <section class="messages-list" id="messagesList" aria-live="polite"></section>
+        <!-- Recent Visual Reports -->
+        <section class="section-block hidden" id="historySection" aria-label="最近分析報告">
+          <div class="section-head">
+            <h2>最近分析報告</h2>
+            <span class="section-hint">點擊可直接重開互動地圖與圖表報告</span>
+          </div>
+          <div class="history-list" id="historyList"></div>
+        </section>
       </div>
     </main>
-
-    <!-- Bottom Composer -->
-    <footer class="composer-dock">
-      <div class="composer-inner">
-        <form id="chatForm" class="composer-box">
-          <textarea
-            id="promptInput"
-            rows="1"
-            placeholder="輸入路況分析或路徑規劃需求，例如：現在從台北 101 開車到內湖科學園區要多久、沿線塞車嗎？"
-            aria-label="輸入路況分析需求"
-          ></textarea>
-          <div class="composer-controls">
-            <span class="composer-meta" id="composerMeta">Gemini 3 Flash · TomTom MCP</span>
-            <div class="composer-btns">
-              <button type="button" id="stopBtn" class="btn-stop hidden" aria-label="停止分析">
-                停止
-              </button>
-              <button type="submit" id="sendBtn" class="btn-send" aria-label="送出分析請求">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 19V5M5 12l7-7 7 7" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-    </footer>
   </div>
 
   <!-- MCP Tools & Status Modal -->

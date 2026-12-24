@@ -1,0 +1,721 @@
+import { renderMarkdown } from './markdown.js';
+
+const params = new URLSearchParams(window.location.search);
+const reportId = params.get('id');
+
+const els = {
+  rerunBtn: document.getElementById('rerunBtn'),
+  copyMarkdownBtn: document.getElementById('copyMarkdownBtn'),
+  printReportBtn: document.getElementById('printReportBtn'),
+  reportStatusPill: document.getElementById('reportStatusPill'),
+  reportMetaText: document.getElementById('reportMetaText'),
+  reportTitle: document.getElementById('reportTitle'),
+  reportSubtitle: document.getElementById('reportSubtitle'),
+  reportQueryText: document.getElementById('reportQueryText'),
+  reportErrorBanner: document.getElementById('reportErrorBanner'),
+  reportTracePanel: document.getElementById('reportTracePanel'),
+  reportTraceHeader: document.getElementById('reportTraceHeader'),
+  traceIndicator: document.getElementById('traceIndicator'),
+  traceSummary: document.getElementById('traceSummary'),
+  traceSteps: document.getElementById('traceSteps'),
+  kpiSection: document.getElementById('kpiSection'),
+  mapSection: document.getElementById('mapSection'),
+  mapLegend: document.getElementById('mapLegend'),
+  resetMapBtn: document.getElementById('resetMapBtn'),
+  trafficMap: document.getElementById('trafficMap'),
+  chartsSection: document.getElementById('chartsSection'),
+  chartsGrid: document.getElementById('chartsGrid'),
+  narrativeSection: document.getElementById('narrativeSection'),
+  narrativeContent: document.getElementById('narrativeContent'),
+};
+
+let currentReport = null;
+let leafletMap = null;
+let mapBounds = null;
+let chartInstances = [];
+let activeAbortController = null;
+const stepsMap = new Map();
+let totalToolDurationMs = 0;
+
+const CHART_PALETTE = [
+  '#df1b12',
+  '#1e3a5f',
+  '#147a4c',
+  '#d97706',
+  '#4f46e5',
+  '#64748b',
+  '#0891b2',
+];
+
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString('zh-TW', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function showError(msg) {
+  if (!msg) {
+    els.reportErrorBanner.classList.add('hidden');
+    els.reportErrorBanner.textContent = '';
+    return;
+  }
+  els.reportErrorBanner.textContent = msg;
+  els.reportErrorBanner.classList.remove('hidden');
+}
+
+function setStatusPill(text, cls) {
+  els.reportStatusPill.textContent = text;
+  els.reportStatusPill.className = `report-meta-pill ${cls || ''}`;
+}
+
+function resetTraceUI() {
+  stepsMap.clear();
+  totalToolDurationMs = 0;
+  els.traceSteps.innerHTML = '';
+  els.reportTracePanel.classList.add('open');
+  els.reportTraceHeader.setAttribute('aria-expanded', 'true');
+  els.traceIndicator.className = 'trace-spinner';
+  els.traceIndicator.textContent = '';
+  els.traceSummary.textContent = '正在連線 TomTom 雙 MCP Server 並規劃查詢...';
+}
+
+function addTraceStep(evt) {
+  const stepEl = document.createElement('div');
+  stepEl.className = 'trace-step';
+
+  const argsPretty = JSON.stringify(evt.args || {}, null, 2);
+  const sqlBlock = evt.args?.sql_queries
+    ? `<details class="trace-details" open>
+         <summary>自動生成的 DuckDB SQL 查詢</summary>
+         <pre class="trace-code">${escapeHtml(JSON.stringify(evt.args.sql_queries, null, 2))}</pre>
+       </details>`
+    : '';
+
+  stepEl.innerHTML = `
+    <div class="trace-step-top">
+      <span class="trace-tool-name">${escapeHtml(evt.name)}</span>
+      <span class="trace-step-meta">
+        <span class="trace-badge running" data-role="badge">執行中</span>
+        <span class="trace-duration" data-role="duration"></span>
+      </span>
+    </div>
+    ${sqlBlock}
+    <details class="trace-details">
+      <summary>完整輸入參數</summary>
+      <pre class="trace-code">${escapeHtml(argsPretty)}</pre>
+    </details>
+    <div data-role="output"></div>
+  `;
+
+  els.traceSteps.appendChild(stepEl);
+  stepsMap.set(evt.id, stepEl);
+  els.traceSummary.textContent = `正在呼叫 ${evt.name}...`;
+}
+
+function finishTraceStep(evt) {
+  let stepEl = stepsMap.get(evt.id);
+  if (!stepEl) {
+    addTraceStep(evt);
+    stepEl = stepsMap.get(evt.id);
+  }
+
+  totalToolDurationMs += evt.durationMs || 0;
+
+  const badge = stepEl.querySelector('[data-role="badge"]');
+  badge.textContent = evt.ok ? '成功' : '失敗';
+  badge.className = `trace-badge ${evt.ok ? 'ok' : 'err'}`;
+
+  const durationEl = stepEl.querySelector('[data-role="duration"]');
+  durationEl.textContent = `${evt.durationMs ?? 0} ms`;
+
+  const outputSlot = stepEl.querySelector('[data-role="output"]');
+  const previewText = evt.data
+    ? JSON.stringify(evt.data, null, 2).slice(0, 2400)
+    : (evt.preview || '').slice(0, 2400);
+
+  outputSlot.innerHTML = `
+    <details class="trace-details">
+      <summary>MCP 回傳資料預覽</summary>
+      <pre class="trace-code">${escapeHtml(previewText || '（無回傳內容）')}</pre>
+    </details>
+  `;
+}
+
+function finalizeTraceBanner(toolCount) {
+  els.traceIndicator.className = 'trace-check';
+  els.traceIndicator.textContent = '✓';
+
+  if (toolCount > 0) {
+    const sec = (totalToolDurationMs / 1000).toFixed(2);
+    els.traceSummary.textContent = `已完成 ${toolCount} 項 TomTom MCP 工具查詢 · 耗時 ${sec}s（點擊展開檢視 SQL 與原始回應）`;
+  } else {
+    els.traceSummary.textContent = '已完成分析';
+  }
+  els.reportTracePanel.classList.remove('open');
+  els.reportTraceHeader.setAttribute('aria-expanded', 'false');
+}
+
+// ---------- Visual Renderers ----------
+
+function renderKpis(kpis) {
+  if (!Array.isArray(kpis) || kpis.length === 0) {
+    els.kpiSection.classList.add('hidden');
+    return;
+  }
+
+  els.kpiSection.classList.remove('hidden');
+  els.kpiSection.innerHTML = kpis
+    .slice(0, 6)
+    .map((kpi) => {
+      const tone = ['good', 'warn', 'danger', 'neutral'].includes(kpi.tone)
+        ? kpi.tone
+        : 'neutral';
+      return `
+        <div class="kpi-card tone-${tone}">
+          <div class="kpi-label">${escapeHtml(kpi.label)}</div>
+          <div class="kpi-value-row">
+            <span class="kpi-value">${escapeHtml(kpi.value)}</span>
+            ${kpi.unit ? `<span class="kpi-unit">${escapeHtml(kpi.unit)}</span>` : ''}
+          </div>
+          ${kpi.delta ? `<div class="kpi-delta">${escapeHtml(kpi.delta)}</div>` : ''}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function markerColor(category, severity) {
+  if (category === 'incident') return '#df1b12';
+  if (category === 'junction') return '#2563eb';
+  if (category === 'place') return '#17181a';
+  if (severity === 'high') return '#df1b12';
+  if (severity === 'moderate') return '#d97706';
+  if (severity === 'low') return '#147a4c';
+  return '#1e3a5f';
+}
+
+function categoryLabel(category) {
+  const map = {
+    flow: '即時車流',
+    incident: '交通事件',
+    junction: '監控路口',
+    place: '地標位置',
+  };
+  return map[category] || '監測點';
+}
+
+function renderMap(mapData) {
+  const markers = Array.isArray(mapData?.markers) ? mapData.markers : [];
+  const polylines = Array.isArray(mapData?.polylines) ? mapData.polylines : [];
+  const polygons = Array.isArray(mapData?.polygons) ? mapData.polygons : [];
+
+  const hasAnyFeature =
+    markers.length > 0 ||
+    polylines.length > 0 ||
+    polygons.length > 0 ||
+    (Array.isArray(mapData?.center) && mapData.center.length === 2);
+
+  if (!hasAnyFeature || typeof window.L === 'undefined') {
+    els.mapSection.classList.add('hidden');
+    return;
+  }
+
+  els.mapSection.classList.remove('hidden');
+
+  if (leafletMap) {
+    leafletMap.remove();
+    leafletMap = null;
+  }
+
+  const defaultCenter =
+    Array.isArray(mapData.center) && mapData.center.length === 2
+      ? mapData.center
+      : [25.0375, 121.5637];
+  const defaultZoom = typeof mapData.zoom === 'number' ? mapData.zoom : 14;
+
+  leafletMap = window.L.map('trafficMap', {
+    zoomControl: true,
+    scrollWheelZoom: true,
+  }).setView(defaultCenter, defaultZoom);
+
+  window.L.tileLayer('/api/tiles/map/{z}/{x}/{y}', {
+    attribution: '&copy; TomTom Maps &amp; Traffic Analytics MCP',
+    maxZoom: 19,
+  }).addTo(leafletMap);
+
+  window.L.tileLayer('/api/tiles/traffic/{z}/{x}/{y}', {
+    opacity: 0.78,
+    maxZoom: 19,
+  }).addTo(leafletMap);
+
+  const boundsPoints = [];
+  const legendCategories = new Set();
+
+  // Polygons (Bounding boxes / Area analytics zones)
+  for (const poly of polygons) {
+    if (!Array.isArray(poly.coordinates) || poly.coordinates.length < 3) continue;
+    const validCoords = poly.coordinates.filter(
+      (c) => Array.isArray(c) && c.length === 2 && Number.isFinite(c[0]) && Number.isFinite(c[1])
+    );
+    if (validCoords.length < 3) continue;
+
+    const color = poly.color || '#2563eb';
+    const layer = window.L.polygon(validCoords, {
+      color,
+      weight: 2,
+      fillColor: color,
+      fillOpacity: 0.12,
+      dashArray: '5, 5',
+    }).addTo(leafletMap);
+
+    layer.bindPopup(
+      `<div class="map-popup">
+        <div class="map-popup-tag">監測範圍</div>
+        <div class="map-popup-title">${escapeHtml(poly.name || '分析區域')}</div>
+      </div>`
+    );
+
+    validCoords.forEach((c) => boundsPoints.push(c));
+  }
+
+  // Polylines (Planned routes / corridors)
+  for (const line of polylines) {
+    if (!Array.isArray(line.coordinates) || line.coordinates.length < 2) continue;
+    const validCoords = line.coordinates.filter(
+      (c) => Array.isArray(c) && c.length === 2 && Number.isFinite(c[0]) && Number.isFinite(c[1])
+    );
+    if (validCoords.length < 2) continue;
+
+    const color = line.color || '#df1b12';
+    const layer = window.L.polyline(validCoords, {
+      color,
+      weight: 5,
+      opacity: 0.85,
+    }).addTo(leafletMap);
+
+    layer.bindPopup(
+      `<div class="map-popup">
+        <div class="map-popup-tag">行車路線</div>
+        <div class="map-popup-title">${escapeHtml(line.name || '規劃路線')}</div>
+      </div>`
+    );
+
+    validCoords.forEach((c) => boundsPoints.push(c));
+  }
+
+  // Markers (Flow points, incidents, junctions, places)
+  for (const m of markers) {
+    if (!Number.isFinite(m.lat) || !Number.isFinite(m.lng)) continue;
+    const color = markerColor(m.category, m.severity);
+    legendCategories.add(m.category || 'flow');
+
+    const icon = window.L.divIcon({
+      className: 'custom-map-pin-wrap',
+      html: `<span class="custom-map-pin" style="background:${color}"></span>`,
+      iconSize: [18, 18],
+      iconAnchor: [9, 9],
+      popupAnchor: [0, -10],
+    });
+
+    const markerLayer = window.L.marker([m.lat, m.lng], { icon }).addTo(leafletMap);
+    markerLayer.bindPopup(
+      `<div class="map-popup">
+        <div class="map-popup-tag" style="color:${color}">${escapeHtml(categoryLabel(m.category))}</div>
+        <div class="map-popup-title">${escapeHtml(m.title || '監測點')}</div>
+        ${m.detail ? `<div class="map-popup-detail">${escapeHtml(m.detail)}</div>` : ''}
+      </div>`
+    );
+
+    boundsPoints.push([m.lat, m.lng]);
+  }
+
+  // Legend
+  const legendItems = [];
+  if (legendCategories.has('flow')) {
+    legendItems.push(`<span class="legend-item"><i style="background:#d97706"></i>即時車流</span>`);
+  }
+  if (legendCategories.has('incident')) {
+    legendItems.push(`<span class="legend-item"><i style="background:#df1b12"></i>交通事件</span>`);
+  }
+  if (legendCategories.has('junction')) {
+    legendItems.push(`<span class="legend-item"><i style="background:#2563eb"></i>監控路口</span>`);
+  }
+  if (legendCategories.has('place')) {
+    legendItems.push(`<span class="legend-item"><i style="background:#17181a"></i>地標</span>`);
+  }
+  if (polylines.length > 0) {
+    legendItems.push(`<span class="legend-item"><i style="background:#df1b12"></i>路線</span>`);
+  }
+  els.mapLegend.innerHTML = legendItems.join('');
+
+  if (boundsPoints.length >= 2) {
+    mapBounds = window.L.latLngBounds(boundsPoints);
+    leafletMap.fitBounds(mapBounds, { padding: [44, 44], maxZoom: 16 });
+  } else if (boundsPoints.length === 1) {
+    mapBounds = null;
+    leafletMap.setView(boundsPoints[0], defaultZoom);
+  }
+
+  setTimeout(() => {
+    leafletMap?.invalidateSize();
+  }, 120);
+}
+
+function destroyCharts() {
+  for (const instance of chartInstances) {
+    try {
+      instance.destroy();
+    } catch {
+      // ignore
+    }
+  }
+  chartInstances = [];
+}
+
+function renderCharts(charts) {
+  destroyCharts();
+
+  if (!Array.isArray(charts) || charts.length === 0 || typeof window.Chart === 'undefined') {
+    els.chartsSection.classList.add('hidden');
+    return;
+  }
+
+  els.chartsSection.classList.remove('hidden');
+  els.chartsGrid.className = charts.length === 1 ? 'charts-grid single' : 'charts-grid';
+  els.chartsGrid.innerHTML = '';
+
+  charts.forEach((chartSpec, idx) => {
+    const labels = Array.isArray(chartSpec.labels) ? chartSpec.labels : [];
+    const datasets = Array.isArray(chartSpec.datasets) ? chartSpec.datasets : [];
+    if (labels.length === 0 || datasets.length === 0) return;
+
+    const card = document.createElement('div');
+    card.className = 'chart-card';
+    card.innerHTML = `
+      <div class="chart-card-head">
+        <h3>${escapeHtml(chartSpec.title || `統計圖表 ${idx + 1}`)}</h3>
+        ${chartSpec.subtitle ? `<p>${escapeHtml(chartSpec.subtitle)}</p>` : ''}
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="chartCanvas_${idx}"></canvas>
+      </div>
+    `;
+    els.chartsGrid.appendChild(card);
+
+    const canvas = card.querySelector('canvas');
+    const isHorizontal = chartSpec.type === 'horizontalBar';
+    const isDoughnut = chartSpec.type === 'doughnut';
+    const isLine = chartSpec.type === 'line';
+    const chartType = isHorizontal ? 'bar' : isDoughnut ? 'doughnut' : isLine ? 'line' : 'bar';
+
+    const styledDatasets = datasets.map((ds, dsIdx) => {
+      const baseColor = CHART_PALETTE[dsIdx % CHART_PALETTE.length];
+      if (isDoughnut) {
+        return {
+          label: ds.label || '',
+          data: ds.data || [],
+          backgroundColor: labels.map((_, i) => CHART_PALETTE[i % CHART_PALETTE.length]),
+          borderColor: '#ffffff',
+          borderWidth: 2,
+        };
+      }
+      if (isLine) {
+        return {
+          label: ds.label || '',
+          data: ds.data || [],
+          borderColor: baseColor,
+          backgroundColor: `${baseColor}1f`,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 3.5,
+          borderWidth: 2.2,
+        };
+      }
+      return {
+        label: ds.label || '',
+        data: ds.data || [],
+        backgroundColor: `${baseColor}d9`,
+        borderColor: baseColor,
+        borderWidth: 1,
+        borderRadius: 6,
+        maxBarThickness: 42,
+      };
+    });
+
+    const instance = new window.Chart(canvas, {
+      type: chartType,
+      data: {
+        labels,
+        datasets: styledDatasets,
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: isHorizontal ? 'y' : 'x',
+        plugins: {
+          legend: {
+            display: isDoughnut || datasets.length > 1,
+            position: isDoughnut ? 'right' : 'top',
+            labels: {
+              font: { family: "'Inter', 'Noto Sans TC', sans-serif", size: 12 },
+              color: '#5a616d',
+              boxWidth: 12,
+              padding: 14,
+            },
+          },
+          tooltip: {
+            backgroundColor: '#17181a',
+            titleFont: { family: "'Inter', 'Noto Sans TC', sans-serif", size: 12.5 },
+            bodyFont: { family: "'Inter', 'Noto Sans TC', sans-serif", size: 12.5 },
+            padding: 10,
+            cornerRadius: 8,
+          },
+        },
+        scales: isDoughnut
+          ? undefined
+          : {
+              x: {
+                grid: { color: 'rgba(23, 24, 26, 0.05)' },
+                ticks: { color: '#5a616d', font: { size: 12 } },
+                beginAtZero: isHorizontal,
+              },
+              y: {
+                grid: { color: 'rgba(23, 24, 26, 0.05)' },
+                ticks: { color: '#5a616d', font: { size: 12 } },
+                beginAtZero: !isHorizontal,
+              },
+            },
+      },
+    });
+
+    chartInstances.push(instance);
+  });
+}
+
+function renderCompletedReport(report) {
+  currentReport = report;
+  const viz = report.visualization || {};
+
+  document.title = `${viz.title || '交通分析報告'} — TomTom Traffic AI`;
+  els.reportTitle.textContent = viz.title || '交通分析報告';
+  els.reportSubtitle.textContent = viz.subtitle || '由 Gemini 與 TomTom 雙 MCP Server 自動分析生成';
+  els.reportQueryText.textContent = report.query || '';
+
+  const toolCount = report.toolHistory?.length || 0;
+  setStatusPill('分析完成', 'ok');
+  els.reportMetaText.textContent = [
+    report.model || 'gemini-3-flash-preview',
+    `${toolCount} 次 MCP 查詢`,
+    formatDateTime(report.completedAt || report.createdAt),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  // Populate saved trace if not already rendered live
+  if (stepsMap.size === 0 && Array.isArray(report.toolHistory)) {
+    els.traceSteps.innerHTML = '';
+    totalToolDurationMs = 0;
+    for (const item of report.toolHistory) {
+      addTraceStep(item);
+      finishTraceStep(item);
+    }
+  }
+  finalizeTraceBanner(toolCount);
+
+  // Render visual layers
+  renderKpis(viz.kpis);
+  renderMap(viz.map);
+  renderCharts(viz.charts);
+
+  // Render narrative markdown
+  els.narrativeContent.innerHTML = renderMarkdown(report.reportMarkdown || '');
+  els.narrativeSection.classList.remove('hidden');
+  els.copyMarkdownBtn.classList.remove('hidden');
+  els.printReportBtn.classList.remove('hidden');
+}
+
+async function runReportStreaming(id) {
+  showError('');
+  resetTraceUI();
+  setStatusPill('即時分析中', 'running');
+  els.kpiSection.classList.add('hidden');
+  els.mapSection.classList.add('hidden');
+  els.chartsSection.classList.add('hidden');
+  els.narrativeSection.classList.add('hidden');
+  els.copyMarkdownBtn.classList.add('hidden');
+  els.printReportBtn.classList.add('hidden');
+  els.rerunBtn.disabled = true;
+
+  activeAbortController?.abort();
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  const geminiApiKey = sessionStorage.getItem('gemini_api_key') || undefined;
+  const model = sessionStorage.getItem('gemini_model') || currentReport?.model || undefined;
+
+  let finalAnswer = null;
+
+  try {
+    const res = await fetch(`/api/reports/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ geminiApiKey, model }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok || !res.body) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
+
+      for (const chunk of chunks) {
+        const dataLine = chunk.split('\n').find((l) => l.startsWith('data: '));
+        if (!dataLine) continue;
+
+        let evt;
+        try {
+          evt = JSON.parse(dataLine.slice(6));
+        } catch {
+          continue;
+        }
+
+        if (evt.type === 'status') {
+          els.traceSummary.textContent = evt.message;
+        } else if (evt.type === 'tool_start') {
+          addTraceStep(evt);
+        } else if (evt.type === 'tool_end') {
+          finishTraceStep(evt);
+        } else if (evt.type === 'answer') {
+          finalAnswer = evt;
+        } else if (evt.type === 'error') {
+          throw new Error(evt.message || '分析失敗');
+        }
+      }
+    }
+
+    // Fetch the persisted full report record to render cleanly
+    const savedRes = await fetch(`/api/reports/${encodeURIComponent(id)}`);
+    const savedData = await savedRes.json();
+    if (savedData.ok && savedData.report) {
+      renderCompletedReport(savedData.report);
+    } else if (finalAnswer) {
+      renderCompletedReport({
+        ...currentReport,
+        status: 'completed',
+        reportMarkdown: finalAnswer.text,
+        visualization: finalAnswer.visualization,
+        model: finalAnswer.model,
+        completedAt: new Date().toISOString(),
+      });
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      setStatusPill('分析失敗', 'err');
+      els.traceIndicator.className = 'status-dot error';
+      els.traceSummary.textContent = '分析中斷';
+      showError(err.message || '無法完成交通分析，請稍後重試。');
+    }
+  } finally {
+    els.rerunBtn.disabled = false;
+    activeAbortController = null;
+  }
+}
+
+async function init() {
+  if (!reportId) {
+    setStatusPill('缺少報告編號', 'err');
+    els.reportTitle.textContent = '找不到指定的分析報告';
+    showError('網址缺少報告編號參數，請返回查詢首頁重新輸入查詢。');
+    els.reportTracePanel.classList.add('hidden');
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok || !data.report) {
+      throw new Error(data.error || '找不到此分析報告');
+    }
+
+    currentReport = data.report;
+    els.reportQueryText.textContent = currentReport.query;
+    els.reportTitle.textContent = currentReport.visualization?.title || '正在執行交通分析...';
+
+    if (currentReport.status === 'completed' && currentReport.reportMarkdown) {
+      renderCompletedReport(currentReport);
+    } else {
+      await runReportStreaming(reportId);
+    }
+  } catch (err) {
+    setStatusPill('載入失敗', 'err');
+    els.reportTitle.textContent = '無法載入分析報告';
+    showError(err.message);
+    els.reportTracePanel.classList.add('hidden');
+  }
+}
+
+// Event Listeners
+els.reportTraceHeader.addEventListener('click', () => {
+  const isOpen = els.reportTracePanel.classList.toggle('open');
+  els.reportTraceHeader.setAttribute('aria-expanded', String(isOpen));
+});
+
+els.resetMapBtn.addEventListener('click', () => {
+  if (leafletMap && mapBounds) {
+    leafletMap.fitBounds(mapBounds, { padding: [44, 44], maxZoom: 16 });
+  }
+});
+
+els.rerunBtn.addEventListener('click', () => {
+  if (reportId) {
+    runReportStreaming(reportId);
+  }
+});
+
+els.copyMarkdownBtn.addEventListener('click', async () => {
+  if (!currentReport?.reportMarkdown) return;
+  try {
+    await navigator.clipboard.writeText(currentReport.reportMarkdown);
+    els.copyMarkdownBtn.querySelector('span').textContent = '已複製';
+    setTimeout(() => {
+      els.copyMarkdownBtn.querySelector('span').textContent = '複製報告';
+    }, 1600);
+  } catch {
+    // ignore
+  }
+});
+
+els.printReportBtn.addEventListener('click', () => {
+  window.print();
+});
+
+init();
