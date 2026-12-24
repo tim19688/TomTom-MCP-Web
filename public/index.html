@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TomTom Traffic AI — 自然語言路況分析</title>
+  <meta name="description" content="透過自然語言提問，由 Google Gemini 自動理解並串接 TomTom Traffic Analytics MCP 進行即時車流、事故、路口與路線交通分析。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="top-bar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2L20 20L12 16.2L4 20L12 2Z" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="brand-name">TomTom Traffic AI</span>
+        </div>
+
+        <div class="top-actions">
+          <button type="button" id="mcpStatusBtn" class="status-chip" title="檢視 TomTom MCP 連線與工具清單">
+            <span class="status-dot" id="mcpStatusDot"></span>
+            <span id="mcpStatusText">檢查 MCP 連線...</span>
+          </button>
+          <button type="button" id="newChatBtn" class="icon-text-btn" title="開始新對話">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            <span>新對話</span>
+          </button>
+          <button type="button" id="settingsBtn" class="icon-text-btn" title="API 金鑰與模型設定">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span>設定</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Chat Area -->
+    <main class="chat-stage" id="chatStage">
+      <div class="chat-container">
+        <!-- Empty Welcome View -->
+        <section class="welcome-view" id="welcomeView" aria-label="開始交通分析">
+          <div class="welcome-header">
+            <h1>自然語言路況分析</h1>
+            <p class="welcome-subtitle">
+              輸入您想了解的即時車流、交通事件、路線延誤或路口歷史趨勢，系統將自動透過 TomTom MCP 執行查詢並生成結構化報告。
+            </p>
+          </div>
+
+          <div class="prompt-grid" id="promptGrid">
+            <button type="button" class="prompt-card" data-prompt="規劃現在從台北車站開車到桃園機場第一航廈的最佳路線、預估行車時間，並分析沿線即時交通事件。">
+              <span class="prompt-tag">路徑規劃 × 即時路況</span>
+              <span class="prompt-text">規劃台北車站到桃園機場的即時行車路線、預估時間與沿線事件</span>
+            </button>
+            <button type="button" class="prompt-card" data-prompt="幫我定位台北市政府周邊道路，分析目前的即時車速、平均旅行時間與信義區進行中的交通事件。">
+              <span class="prompt-tag">精準定位 × 即時車流</span>
+              <span class="prompt-text">定位台北市政府周邊道路，分析即時車速、旅行時間與周邊事件</span>
+            </button>
+            <button type="button" class="prompt-card" data-prompt="列出我 MOVE Portal 中目前延誤最嚴重的前 5 條監控路線，並針對最塞車的路線分析各路段瓶頸。">
+              <span class="prompt-tag">路線監控</span>
+              <span class="prompt-text">找出 MOVE Portal 延誤最嚴重的監控路線與瓶頸路段</span>
+            </button>
+            <button type="button" class="prompt-card" data-prompt="搜尋我 MOVE Portal 中的路口清單，並查詢主要路口的即時延誤、排隊長度與車流轉向比例。">
+              <span class="prompt-tag">路口分析</span>
+              <span class="prompt-text">搜尋 MOVE Portal 路口清單並檢視即時延誤、排隊與轉向比例</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Conversation Thread -->
+        <section class="messages-list" id="messagesList" aria-live="polite"></section>
+      </div>
+    </main>
+
+    <!-- Bottom Composer -->
+    <footer class="composer-dock">
+      <div class="composer-inner">
+        <form id="chatForm" class="composer-box">
+          <textarea
+            id="promptInput"
+            rows="1"
+            placeholder="輸入路況分析或路徑規劃需求，例如：現在從台北 101 開車到內湖科學園區要多久、沿線塞車嗎？"
+            aria-label="輸入路況分析需求"
+          ></textarea>
+          <div class="composer-controls">
+            <span class="composer-meta" id="composerMeta">Gemini 3 Flash · TomTom MCP</span>
+            <div class="composer-btns">
+              <button type="button" id="stopBtn" class="btn-stop hidden" aria-label="停止分析">
+                停止
+              </button>
+              <button type="submit" id="sendBtn" class="btn-send" aria-label="送出分析請求">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MCP Tools & Status Modal -->
+  <div class="modal-backdrop hidden" id="mcpModal" role="dialog" aria-modal="true" aria-labelledby="mcpModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="mcpModalTitle">TomTom 雙 MCP 伺服器狀態</h2>
+          <p class="modal-sub" id="mcpModalSub">已載入的 MCP 工具與連線狀態</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="mcpModal" aria-label="關閉">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="key-badges" id="mcpKeyBadges"></div>
+        <div class="mcp-error-box hidden" id="mcpErrorBox"></div>
+        <div class="tool-catalog" id="mcpToolCatalog"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="reconnectMcpBtn" class="btn-secondary">重新連線 MCP</button>
+        <button type="button" class="btn-primary" data-close-modal="mcpModal">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="settingsModalTitle">模型與 API 金鑰設定</h2>
+          <p class="modal-sub">優先讀取伺服器 .env 設定；您也可在此臨時填入或更新金鑰</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="settingsModal" aria-label="關閉">&times;</button>
+      </div>
+      <form id="settingsForm" class="modal-body settings-form">
+        <div class="field-group">
+          <label for="modelSelect">Gemini 模型</label>
+          <select id="modelSelect">
+            <option value="gemini-3-flash-preview">Gemini 3 Flash（推薦・快速均衡）</option>
+            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite（輕量極速）</option>
+            <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro（深度推理）</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="geminiKeyInput">GEMINI_API_KEY</label>
+            <span class="env-badge" id="geminiEnvBadge">檢查中</span>
+          </div>
+          <input type="password" id="geminiKeyInput" placeholder="留空則使用伺服器 .env 設定" autocomplete="off" />
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="tomtomKeyInput">TOMTOM_API_KEY（即時車流與事件）</label>
+            <span class="env-badge" id="tomtomEnvBadge">檢查中</span>
+          </div>
+          <input type="password" id="tomtomKeyInput" placeholder="留空則使用伺服器 .env 設定" autocomplete="off" />
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="moveKeyInput">TOMTOM_MOVE_PORTAL_KEY（區域、路口、路線）</label>
+            <span class="env-badge" id="moveEnvBadge">檢查中</span>
+          </div>
+          <input type="password" id="moveKeyInput" placeholder="留空則使用伺服器 .env 設定" autocomplete="off" />
+        </div>
+
+        <p class="settings-note">
+          提示：於此填入的 TomTom 金鑰會即時重新啟動本機 MCP 連線；Gemini 金鑰僅保存於目前瀏覽器分頁的 sessionStorage。正式使用建議直接設定於專案根目錄的 <code>.env</code>。
+        </p>
+
+        <div class="modal-footer-inline">
+          <button type="button" class="btn-secondary" data-close-modal="settingsModal">取消</button>
+          <button type="submit" id="saveSettingsBtn" class="btn-primary">套用設定</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
