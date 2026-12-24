@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '..', 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'tomtom-mcp-web-data')
+  : path.resolve(__dirname, '..', 'data');
 const STORE_FILE = path.join(DATA_DIR, 'reports.json');
 const MAX_REPORTS = 40;
 

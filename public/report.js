@@ -551,6 +551,35 @@ function renderCompletedReport(report) {
   els.printReportBtn.classList.remove('hidden');
 }
 
+function saveReportLocally(report) {
+  if (!report || !report.id) return;
+  try {
+    localStorage.setItem(`tomtom_report_data_${report.id}`, JSON.stringify(report));
+    const list = JSON.parse(localStorage.getItem('tomtom_saved_reports') || '[]');
+    const summary = {
+      id: report.id,
+      query: report.query,
+      title: report.visualization?.title || report.query,
+      model: report.model,
+      status: report.status,
+      createdAt: report.createdAt,
+      toolCount: report.toolHistory?.length || 0,
+      hasMap: Boolean(
+        report.visualization?.map &&
+          ((report.visualization.map.markers?.length || 0) > 0 ||
+            (report.visualization.map.polylines?.length || 0) > 0 ||
+            (report.visualization.map.polygons?.length || 0) > 0)
+      ),
+      chartCount: report.visualization?.charts?.length || 0,
+    };
+    const filtered = list.filter((item) => item.id !== report.id);
+    filtered.unshift(summary);
+    localStorage.setItem('tomtom_saved_reports', JSON.stringify(filtered.slice(0, 15)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 async function runReportStreaming(id) {
   showError('');
   resetTraceUI();
@@ -567,16 +596,30 @@ async function runReportStreaming(id) {
   const controller = new AbortController();
   activeAbortController = controller;
 
-  const geminiApiKey = sessionStorage.getItem('gemini_api_key') || undefined;
-  const model = sessionStorage.getItem('gemini_model') || currentReport?.model || undefined;
+  const geminiApiKey =
+    localStorage.getItem('gemini_api_key') || sessionStorage.getItem('gemini_api_key') || undefined;
+  const tomtomApiKey = localStorage.getItem('tomtom_api_key') || undefined;
+  const tomtomMovePortalKey = localStorage.getItem('tomtom_move_portal_key') || undefined;
+  const model =
+    localStorage.getItem('gemini_model') ||
+    sessionStorage.getItem('gemini_model') ||
+    currentReport?.model ||
+    undefined;
 
   let finalAnswer = null;
+  let completedFromEvent = null;
 
   try {
     const res = await fetch(`/api/reports/${encodeURIComponent(id)}/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ geminiApiKey, model }),
+      body: JSON.stringify({
+        geminiApiKey,
+        tomtomApiKey,
+        tomtomMovePortalKey,
+        model,
+        query: currentReport?.query,
+      }),
       signal: controller.signal,
     });
 
@@ -616,26 +659,36 @@ async function runReportStreaming(id) {
           finishTraceStep(evt);
         } else if (evt.type === 'answer') {
           finalAnswer = evt;
+        } else if (evt.type === 'done' && evt.report) {
+          completedFromEvent = evt.report;
         } else if (evt.type === 'error') {
           throw new Error(evt.message || '分析失敗');
         }
       }
     }
 
-    // Fetch the persisted full report record to render cleanly
-    const savedRes = await fetch(`/api/reports/${encodeURIComponent(id)}`);
-    const savedData = await savedRes.json();
-    if (savedData.ok && savedData.report) {
-      renderCompletedReport(savedData.report);
-    } else if (finalAnswer) {
-      renderCompletedReport({
-        ...currentReport,
-        status: 'completed',
-        reportMarkdown: finalAnswer.text,
-        visualization: finalAnswer.visualization,
-        model: finalAnswer.model,
-        completedAt: new Date().toISOString(),
-      });
+    if (completedFromEvent) {
+      saveReportLocally(completedFromEvent);
+      renderCompletedReport(completedFromEvent);
+    } else {
+      const savedRes = await fetch(`/api/reports/${encodeURIComponent(id)}`);
+      const savedData = await savedRes.json().catch(() => ({}));
+      if (savedData.ok && savedData.report) {
+        saveReportLocally(savedData.report);
+        renderCompletedReport(savedData.report);
+      } else if (finalAnswer) {
+        const fallbackReport = {
+          ...currentReport,
+          id,
+          status: 'completed',
+          reportMarkdown: finalAnswer.text,
+          visualization: finalAnswer.visualization,
+          model: finalAnswer.model,
+          completedAt: new Date().toISOString(),
+        };
+        saveReportLocally(fallbackReport);
+        renderCompletedReport(fallbackReport);
+      }
     }
   } catch (err) {
     if (err.name !== 'AbortError') {
@@ -659,27 +712,57 @@ async function init() {
     return;
   }
 
+  // Try server first, then fall back to localStorage cache (for stateless Vercel instances)
+  let report = null;
   try {
     const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`);
     const data = await res.json();
-    if (!res.ok || !data.ok || !data.report) {
-      throw new Error(data.error || '找不到此分析報告');
+    if (res.ok && data.ok && data.report) {
+      report = data.report;
     }
+  } catch {
+    // ignore and check local cache
+  }
 
-    currentReport = data.report;
-    els.reportQueryText.textContent = currentReport.query;
-    els.reportTitle.textContent = currentReport.visualization?.title || '正在執行交通分析...';
-
-    if (currentReport.status === 'completed' && currentReport.reportMarkdown) {
-      renderCompletedReport(currentReport);
-    } else {
-      await runReportStreaming(reportId);
+  if (!report) {
+    try {
+      const cached = localStorage.getItem(`tomtom_report_data_${reportId}`);
+      if (cached) {
+        report = JSON.parse(cached);
+      } else {
+        const pending = localStorage.getItem(`tomtom_report_pending_${reportId}`);
+        if (pending) {
+          const p = JSON.parse(pending);
+          report = {
+            id: reportId,
+            query: p.query,
+            model: p.model,
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          };
+        }
+      }
+    } catch {
+      // ignore
     }
-  } catch (err) {
+  }
+
+  if (!report) {
     setStatusPill('載入失敗', 'err');
     els.reportTitle.textContent = '無法載入分析報告';
-    showError(err.message);
+    showError('找不到此分析報告，請返回查詢首頁重新輸入查詢。');
     els.reportTracePanel.classList.add('hidden');
+    return;
+  }
+
+  currentReport = report;
+  els.reportQueryText.textContent = currentReport.query;
+  els.reportTitle.textContent = currentReport.visualization?.title || '正在執行交通分析...';
+
+  if (currentReport.status === 'completed' && currentReport.reportMarkdown) {
+    renderCompletedReport(currentReport);
+  } else {
+    await runReportStreaming(reportId);
   }
 }
 

@@ -5,6 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { SERVERLESS_TOOLS, callServerlessTomTomTool } from './serverlessTomTom.js';
+
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.TOMTOM_SERVERLESS_MODE === '1'
+);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -91,6 +98,32 @@ export class TomTomMcpManager {
   }
 
   getStatus() {
+    if (IS_SERVERLESS) {
+      return {
+        status: 'connected',
+        mode: 'serverless',
+        connectedAt: this.connectedAt || new Date().toISOString(),
+        lastError: null,
+        toolCount: SERVERLESS_TOOLS.length,
+        servers: [
+          {
+            id: 'serverless',
+            label: 'TomTom Serverless API (Vercel 模式)',
+            status: 'connected',
+            toolCount: SERVERLESS_TOOLS.length,
+            lastError: null,
+          },
+        ],
+        tools: SERVERLESS_TOOLS.map((t) => ({
+          name: t.name,
+          description: t.description || '',
+          serverId: t.serverId,
+          category: t.category,
+        })),
+        keys: this.getKeyStatus(),
+      };
+    }
+
     const serverSummaries = SERVER_DEFS.map((def) => {
       const entry = this.servers.get(def.id);
       return {
@@ -104,6 +137,7 @@ export class TomTomMcpManager {
 
     return {
       status: this.status,
+      mode: 'stdio-mcp',
       connectedAt: this.connectedAt,
       lastError: this.lastError,
       toolCount: this.tools.length,
@@ -151,6 +185,14 @@ export class TomTomMcpManager {
       if (typeof overrideKeys.tomtomMovePortalKey === 'string') {
         this.activeKeys.tomtomMovePortalKey = overrideKeys.tomtomMovePortalKey.trim();
       }
+    }
+
+    if (IS_SERVERLESS) {
+      this.tools = SERVERLESS_TOOLS;
+      this.status = 'connected';
+      this.connectedAt = this.connectedAt || new Date().toISOString();
+      this.lastError = null;
+      return this.getStatus();
     }
 
     if (this._connectPromise) {
@@ -312,14 +354,27 @@ export class TomTomMcpManager {
   }
 
   async ensureConnected() {
+    if (IS_SERVERLESS) {
+      this.tools = SERVERLESS_TOOLS;
+      this.status = 'connected';
+      return;
+    }
     if (this.status === 'connected' && this.tools.length > 0) {
       return;
     }
     await this.connect();
   }
 
-  async callTool(name, args = {}) {
+  async callTool(name, args = {}, overrideKeys = {}) {
     await this.ensureConnected();
+
+    if (IS_SERVERLESS) {
+      return callServerlessTomTomTool(name, args, {
+        tomtomApiKey: overrideKeys?.tomtomApiKey || this.activeKeys.tomtomApiKey,
+        tomtomMovePortalKey:
+          overrideKeys?.tomtomMovePortalKey || this.activeKeys.tomtomMovePortalKey,
+      });
+    }
 
     const serverId = this.toolToServer.get(name);
     const entry = serverId ? this.servers.get(serverId) : null;

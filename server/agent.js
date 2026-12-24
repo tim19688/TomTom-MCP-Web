@@ -260,6 +260,8 @@ export async function runTrafficAnalysisAgent({
   messages,
   model,
   geminiApiKey,
+  tomtomApiKey,
+  tomtomMovePortalKey,
   onEvent,
   signal,
 }) {
@@ -359,7 +361,10 @@ export async function runTrafficAnalysisAgent({
         turn,
       });
 
-      const result = await mcpManager.callTool(call.name, toolArgs);
+      const result = await mcpManager.callTool(call.name, toolArgs, {
+        tomtomApiKey,
+        tomtomMovePortalKey,
+      });
       const truncatedText = truncateText(result.text);
 
       const traceItem = {

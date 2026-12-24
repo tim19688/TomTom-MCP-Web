@@ -1,7 +1,9 @@
 const state = {
   serverStatus: null,
-  model: sessionStorage.getItem('gemini_model') || 'gemini-3-flash-preview',
-  geminiApiKey: sessionStorage.getItem('gemini_api_key') || '',
+  model: localStorage.getItem('gemini_model') || sessionStorage.getItem('gemini_model') || 'gemini-3-flash-preview',
+  geminiApiKey: localStorage.getItem('gemini_api_key') || sessionStorage.getItem('gemini_api_key') || '',
+  tomtomApiKey: localStorage.getItem('tomtom_api_key') || '',
+  tomtomMovePortalKey: localStorage.getItem('tomtom_move_portal_key') || '',
   submitting: false,
 };
 
@@ -186,14 +188,16 @@ function renderStatusUI() {
   // Settings Modal
   els.modelSelect.value = state.model;
   els.geminiKeyInput.value = state.geminiApiKey;
+  els.tomtomKeyInput.value = state.tomtomApiKey;
+  els.moveKeyInput.value = state.tomtomMovePortalKey;
 
   const hasGemini = Boolean(data.gemini?.hasServerKey || state.geminiApiKey);
   setEnvBadge(els.geminiEnvBadge, data.gemini?.hasServerKey, Boolean(state.geminiApiKey));
-  setEnvBadge(els.tomtomEnvBadge, keys.hasTomTomApiKey, false);
-  setEnvBadge(els.moveEnvBadge, keys.hasMovePortalKey, false);
+  setEnvBadge(els.tomtomEnvBadge, keys.hasTomTomApiKey, Boolean(state.tomtomApiKey));
+  setEnvBadge(els.moveEnvBadge, keys.hasMovePortalKey, Boolean(state.tomtomMovePortalKey));
 
   if (!hasGemini) {
-    els.composerMeta.textContent = `${modelLabel} · 請先設定 GEMINI_API_KEY`;
+    els.composerMeta.textContent = `${modelLabel} · 請先於「設定」填入 API Key`;
   }
 }
 
@@ -201,7 +205,16 @@ async function fetchHistory() {
   try {
     const res = await fetch('/api/reports');
     const data = await res.json();
-    const reports = data.reports || [];
+    const serverReports = data.reports || [];
+    const localReports = JSON.parse(localStorage.getItem('tomtom_saved_reports') || '[]');
+    const byId = new Map();
+    for (const r of [...serverReports, ...localReports]) {
+      if (r && r.id && !byId.has(r.id)) byId.set(r.id, r);
+    }
+    const reports = Array.from(byId.values())
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+      .slice(0, 12);
+
     if (reports.length === 0) {
       els.historySection.classList.add('hidden');
       return;
@@ -219,7 +232,7 @@ async function fetchHistory() {
         const st = statusMap[r.status] || statusMap.pending;
         const metaParts = [
           formatTime(r.createdAt),
-          r.toolCount ? `${r.toolCount} 次 MCP` : null,
+          r.toolCount ? `${r.toolCount} 次工具` : null,
           r.hasMap ? '互動地圖' : null,
           r.chartCount ? `${r.chartCount} 張圖表` : null,
         ].filter(Boolean);
@@ -265,6 +278,16 @@ async function startVisualReport(rawQuery) {
     const data = await res.json();
     if (!res.ok || !data.ok || !data.report?.id) {
       throw new Error(data.error || '建立分析報告失敗');
+    }
+
+    // Cache pending query locally for stateless serverless handoff (e.g. Vercel)
+    try {
+      localStorage.setItem(
+        `tomtom_report_pending_${data.report.id}`,
+        JSON.stringify({ id: data.report.id, query, model: state.model })
+      );
+    } catch {
+      // ignore storage quota errors
     }
 
     const reportUrl = `/report.html?id=${encodeURIComponent(data.report.id)}`;
@@ -335,18 +358,31 @@ els.settingsForm.addEventListener('submit', async (e) => {
 
   try {
     state.model = els.modelSelect.value;
-    sessionStorage.setItem('gemini_model', state.model);
+    localStorage.setItem('gemini_model', state.model);
 
     const geminiKey = els.geminiKeyInput.value.trim();
     state.geminiApiKey = geminiKey;
     if (geminiKey) {
-      sessionStorage.setItem('gemini_api_key', geminiKey);
+      localStorage.setItem('gemini_api_key', geminiKey);
     } else {
-      sessionStorage.removeItem('gemini_api_key');
+      localStorage.removeItem('gemini_api_key');
     }
 
     const tomtomApiKey = els.tomtomKeyInput.value.trim();
+    state.tomtomApiKey = tomtomApiKey;
+    if (tomtomApiKey) {
+      localStorage.setItem('tomtom_api_key', tomtomApiKey);
+    } else {
+      localStorage.removeItem('tomtom_api_key');
+    }
+
     const tomtomMovePortalKey = els.moveKeyInput.value.trim();
+    state.tomtomMovePortalKey = tomtomMovePortalKey;
+    if (tomtomMovePortalKey) {
+      localStorage.setItem('tomtom_move_portal_key', tomtomMovePortalKey);
+    } else {
+      localStorage.removeItem('tomtom_move_portal_key');
+    }
 
     if (tomtomApiKey || tomtomMovePortalKey) {
       await fetch('/api/mcp/reconnect', {
@@ -357,8 +393,6 @@ els.settingsForm.addEventListener('submit', async (e) => {
           tomtomMovePortalKey: tomtomMovePortalKey || undefined,
         }),
       });
-      els.tomtomKeyInput.value = '';
-      els.moveKeyInput.value = '';
     }
 
     await fetchStatus();

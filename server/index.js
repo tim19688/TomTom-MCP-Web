@@ -96,13 +96,27 @@ app.delete('/api/reports/:id', (req, res) => {
 });
 
 app.post('/api/reports/:id/run', async (req, res) => {
-  const report = reportStore.get(req.params.id);
+  const { geminiApiKey, tomtomApiKey, tomtomMovePortalKey, model, query: bodyQuery } =
+    req.body || {};
+
+  let report = reportStore.get(req.params.id);
+  if (!report && typeof bodyQuery === 'string' && bodyQuery.trim()) {
+    // Support stateless Vercel serverless instances where Page 1 and Page 2 hit different containers
+    report = reportStore.create({
+      query: bodyQuery.trim(),
+      model: typeof model === 'string' && model.trim() ? model.trim() : undefined,
+    });
+  }
   if (!report) {
-    return res.status(404).json({ ok: false, error: '找不到此分析報告' });
+    return res.status(404).json({ ok: false, error: '找不到此分析報告，請返回首頁重新查詢。' });
   }
 
-  const { geminiApiKey, model } = req.body || {};
-  const activeModel = (model || report.model || process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
+  const activeModel = (
+    model ||
+    report.model ||
+    process.env.GEMINI_MODEL ||
+    'gemini-3-flash-preview'
+  ).trim();
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -132,11 +146,13 @@ app.post('/api/reports/:id/run', async (req, res) => {
       messages: [{ role: 'user', content: report.query }],
       model: activeModel,
       geminiApiKey,
+      tomtomApiKey,
+      tomtomMovePortalKey,
       signal: abortController.signal,
       onEvent: sendEvent,
     });
 
-    reportStore.update(report.id, {
+    const completedReport = reportStore.update(report.id, {
       status: 'completed',
       model: result.model,
       completedAt: new Date().toISOString(),
@@ -146,7 +162,7 @@ app.post('/api/reports/:id/run', async (req, res) => {
       error: null,
     });
 
-    sendEvent({ type: 'done', reportId: report.id });
+    sendEvent({ type: 'done', reportId: report.id, report: completedReport });
   } catch (error) {
     const message = error.message || '分析過程發生未預期的錯誤';
     reportStore.update(report.id, {
@@ -165,7 +181,7 @@ app.post('/api/reports/:id/run', async (req, res) => {
 
 // Direct Chat SSE Endpoint (backward compatible)
 app.post('/api/chat', async (req, res) => {
-  const { messages, model, geminiApiKey } = req.body || {};
+  const { messages, model, geminiApiKey, tomtomApiKey, tomtomMovePortalKey } = req.body || {};
 
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ ok: false, error: 'messages 不可為空' });
@@ -193,6 +209,8 @@ app.post('/api/chat', async (req, res) => {
       messages,
       model,
       geminiApiKey,
+      tomtomApiKey,
+      tomtomMovePortalKey,
       signal: abortController.signal,
       onEvent: sendEvent,
     });
@@ -292,4 +310,8 @@ async function startServer() {
   process.on('SIGTERM', shutdown);
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;
