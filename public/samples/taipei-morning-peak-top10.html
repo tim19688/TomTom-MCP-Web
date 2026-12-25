@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台北平日早上尖峰十大重要塞車路段分析報表</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #f9f8f6;
+      --card: #ffffff;
+      --foreground: #17181a;
+      --muted-foreground: #5a616d;
+      --border: rgba(23, 24, 26, 0.12);
+      --primary: #17181a;
+      --primary-foreground: #ffffff;
+      --secondary: #f2f0eb;
+      --secondary-foreground: #17181a;
+      --success: #147a4c;
+      --warning: #b45309;
+      --error: #df1b12;
+      --chart-1: #2563eb;
+      --chart-2: #d97706;
+      --chart-3: #0d9488;
+      --chart-4: #64748b;
+    }
+    .gis-seg { cursor: pointer; transition: stroke-width 0.16s ease, opacity 0.16s ease; }
+    .gis-seg:hover { stroke-width: 8; }
+    .gis-pin { cursor: pointer; transition: transform 0.15s ease; transform-box: fill-box; transform-origin: center; }
+    .gis-pin:hover { transform: scale(1.18); }
+    .row-click { cursor: pointer; transition: background 0.14s ease; }
+    @media print { .no-print { display: none !important; } }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-1.5 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--success)]/15 text-[var(--success)]">TomTom MCP 即時實測</span>
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">2026-12-25（週五早尖峰 09:33 UTC+8）</span>
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--primary)]/15 text-[var(--primary)]">涵蓋 22 條幹道篩選前 10 大瓶頸</span>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--foreground)]">
+            台北平日早上尖峰十大重要塞車路段分析
+          </h1>
+          <p class="text-sm text-[var(--muted-foreground)]">
+            實測各路段即時車速與自由流車速降幅、平均旅行時間與自由流時間差異（延遲秒數／百分比），並以台北市 GIS 路網與水系向量圖層呈現。
+          </p>
+        </div>
+        <div class="flex items-center gap-2 no-print">
+          <button id="exportCsvBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">匯出 CSV 報表</button>
+          <button id="exportPdfBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">列印 / 匯出報告</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- KPI Strip -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">十大路段平均旅行時間延遲</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--error)]">+156.7</span>
+          <span class="text-xs text-[var(--muted-foreground)]">秒 / 路段</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">平均較自由流增加 27.8% 通行時間</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">最高延遲路段（第 1 名）</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--error)]">+444</span>
+          <span class="text-xs text-[var(--muted-foreground)]">秒 (+7.4 分)</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">國道一號（內湖－圓山段）</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">車速降幅最大路段</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--warning)]">-26.5%</span>
+          <span class="text-xs text-[var(--muted-foreground)]">基隆路一段</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">34 → 25 km/h（民權大橋 -26.1%）</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">最集中壅塞熱區</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold text-[var(--foreground)]">內湖科學園區</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">4 條入榜（國一、瑞光、堤頂、民權橋）</div>
+      </div>
+    </section>
+
+    <!-- Full Taipei GIS Vector Map + Inspector -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden" aria-label="台北市十大塞車路段 GIS 視覺化地圖">
+      <div class="p-4 sm:px-6 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold">台北市十大早尖峰塞車路段 GIS 空間分佈圖（WGS-84 座標投影）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">含淡水河／基隆河／新店溪水系、台北市主要快速道路網、十大塞車路段高亮折線與編號標記</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs no-print">
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerRivers" checked class="accent-[var(--primary)]" />
+            <span>河川水系</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerBaseRoads" checked class="accent-[var(--primary)]" />
+            <span>主要路網</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerTop10" checked class="accent-[var(--primary)]" />
+            <span>十大塞車路段</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerIncidents" checked class="accent-[var(--primary)]" />
+            <span>車道封閉事件</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3">
+        <div class="lg:col-span-2 relative bg-[var(--background)] border-b lg:border-b-0 lg:border-r border-[var(--border)]">
+          <div class="absolute top-3 right-3 z-10 flex items-center gap-1.5 no-print">
+            <button id="zoomInBtn" type="button" class="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm font-semibold hover:bg-[var(--secondary)] cursor-pointer" title="放大">+</button>
+            <button id="zoomOutBtn" type="button" class="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm font-semibold hover:bg-[var(--secondary)] cursor-pointer" title="縮小">−</button>
+            <button id="zoomResetBtn" type="button" class="px-2.5 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium hover:bg-[var(--secondary)] cursor-pointer">重設</button>
+          </div>
+
+          <svg id="taipeiGis" viewBox="0 0 720 460" class="w-full h-[360px] sm:h-[440px] block select-none" role="img" aria-label="台北市十大早尖峰塞車路段 GIS 地圖">
+            <g id="gisViewport"></g>
+          </svg>
+
+          <div class="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--muted-foreground)]">
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded bg-[var(--error)] inline-block"></span>延遲 &gt; 25%（重度塞車）</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded bg-[var(--warning)] inline-block"></span>延遲 15%–25%（中度塞車）</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1.5 rounded bg-[var(--chart-1)]/45 inline-block"></span>基隆河／淡水河／新店溪</span>
+            <span class="inline-flex items-center gap-1.5"><span class="text-[var(--error)] font-bold">▲</span>TomTom 即時車道封閉</span>
+          </div>
+        </div>
+
+        <aside class="p-5 flex flex-col justify-between gap-4 bg-[var(--card)]">
+          <div id="inspector" class="space-y-4"></div>
+          <div class="pt-3 border-t border-[var(--border)] space-y-2">
+            <div class="text-xs font-medium text-[var(--muted-foreground)]">快速點選前 10 大路段</div>
+            <div id="quickRankBtns" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Charts -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4">
+        <div>
+          <h2 class="text-base font-semibold">旅行時間延遲排行（實測 vs 自由流差異・秒）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">顯示各路段相較自由流額外耗費的通勤時間</p>
+        </div>
+        <div id="delayChart" class="space-y-2.5"></div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4">
+        <div>
+          <h2 class="text-base font-semibold">即時車速 vs 自由流車速降幅對比 (km/h)</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">深色條為即時車速、淺灰底條為自由流車速基準</p>
+        </div>
+        <div id="speedChart" class="space-y-2.5"></div>
+      </div>
+    </section>
+
+    <!-- Complete Top 10 Table -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-base font-semibold">台北平日早尖峰十大塞車路段完整數據表</h2>
+        <div class="flex items-center gap-2 text-xs no-print">
+          <span class="text-[var(--muted-foreground)]">排序方式：</span>
+          <button id="sortDelayBtn" type="button" class="px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">依延遲秒數</button>
+          <button id="sortPctBtn" type="button" class="px-2.5 py-1 rounded-md font-medium border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">依車速降幅 %</button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+              <th class="py-2.5 px-2.5 font-medium">排名</th>
+              <th class="py-2.5 px-2.5 font-medium">路段名稱</th>
+              <th class="py-2.5 px-2.5 font-medium">區域</th>
+              <th class="py-2.5 px-2.5 font-medium text-right">即時 / 自由流速</th>
+              <th class="py-2.5 px-2.5 font-medium text-right">車速延遲</th>
+              <th class="py-2.5 px-2.5 font-medium text-right">平均旅行時間</th>
+              <th class="py-2.5 px-2.5 font-medium text-right">自由流時間</th>
+              <th class="py-2.5 px-2.5 font-medium text-right">旅行時間差異</th>
+            </tr>
+          </thead>
+          <tbody id="top10Body" class="divide-y divide-[var(--border)]"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Sandbox-Safe Export Modal (CSV / Markdown / Print Helper) -->
+  <div id="exportModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-xl">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 id="exportModalTitle" class="text-base font-semibold text-[var(--foreground)]">報表匯出</h3>
+          <p id="exportModalHint" class="text-xs text-[var(--muted-foreground)] mt-0.5"></p>
+        </div>
+        <button id="closeExportModal" type="button" class="text-lg leading-none px-2 py-1 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">&times;</button>
+      </div>
+      <textarea id="exportModalText" rows="10" readonly class="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-xs font-mono text-[var(--foreground)] focus:outline-none"></textarea>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span id="copyStatus" class="text-xs text-[var(--success)]"></span>
+        <div class="flex items-center gap-2">
+          <button id="copyExportBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">一鍵複製內容</button>
+          <button id="triggerPrintBtn" type="button" class="hidden px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">嘗試瀏覽器列印</button>
+          <button id="closeExportBtn2" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOP10 = [
+      { rank: 1, name: '國道一號（內湖－圓山段）', area: '內湖 / 中山', lat: 25.0725, lon: 121.5565, speed: 25, freeSpeed: 33, travelSec: 1829, freeSec: 1385, confidence: '99.4%', note: '往內科與市區匯流最大瓶頸，旅行時間較自由流多出 7.4 分鐘。', coords: [[25.0762, 121.5840], [25.0738, 121.5680], [25.0725, 121.5565], [25.0748, 121.5340], [25.0760, 121.5190]] },
+      { rank: 2, name: '敦化北路（南京－民權段）', area: '松山區', lat: 25.0575, lon: 121.5491, speed: 20, freeSpeed: 27, travelSec: 830, freeSec: 615, confidence: '97.6%', note: '松山機場與民權東路商辦通勤匯集，通行時間增加 35.0%。', coords: [[25.0630, 121.5491], [25.0575, 121.5491], [25.0518, 121.5491]] },
+      { rank: 3, name: '瑞光路（內湖科學園區核心段）', area: '內湖區', lat: 25.0772, lon: 121.5735, speed: 19, freeSpeed: 25, travelSec: 842, freeSec: 640, confidence: '95.6%', note: '內科上班車流密集進入核心商辦區，車速降至 19 km/h。', coords: [[25.0830, 121.5665], [25.0772, 121.5735], [25.0705, 121.5802]] },
+      { rank: 4, name: '堤頂大道二段（內湖科學園區）', area: '內湖區', lat: 25.0792, lon: 121.5685, speed: 20, freeSpeed: 26, travelSec: 795, freeSec: 611, confidence: '96.7%', note: '鄰近堤頂大道一段往舊宗路有車道封閉（+142 秒），加劇回堵。', coords: [[25.0835, 121.5605], [25.0792, 121.5685], [25.0695, 121.5758]] },
+      { rank: 5, name: '建國高架橋（仁愛－民權段）', area: '大安 / 中山', lat: 25.0522, lon: 121.5372, speed: 24, freeSpeed: 28, travelSec: 1111, freeSec: 952, confidence: '99.6%', note: '南北向核心高架幹道，早尖峰下匝道回堵造成 +2.7 分鐘延遲。', coords: [[25.0645, 121.5372], [25.0522, 121.5372], [25.0365, 121.5372]] },
+      { rank: 6, name: '南京東路四段（敦化－光復段）', area: '松山區', lat: 25.0518, lon: 121.5528, speed: 24, freeSpeed: 28, travelSec: 1111, freeSec: 952, confidence: '99.6%', note: '東西向商辦主幹道，與敦化北路交口紅綠燈停等壓力大。', coords: [[25.0518, 121.5450], [25.0518, 121.5528], [25.0518, 121.5645]] },
+      { rank: 7, name: '國道三甲／辛亥路（木柵往大安）', area: '文山 / 大安', lat: 25.0132, lon: 121.5535, speed: 30, freeSpeed: 36, travelSec: 759, freeSec: 632, confidence: '99.8%', note: '文山與新店進市區主要入口，木柵交流道周邊另有車道封閉（+185 秒）。', coords: [[25.0085, 121.5720], [25.0132, 121.5535], [25.0218, 121.5435]] },
+      { rank: 8, name: '中山北路四段（圓山－劍潭段）', area: '中山 / 士林', lat: 25.0812, lon: 121.5250, speed: 24, freeSpeed: 30, travelSec: 408, freeSec: 326, confidence: '100%', note: '士林北投往市區幹道，中山北路五段 470 巷封閉（+153 秒）連帶影響。', coords: [[25.0895, 121.5262], [25.0812, 121.5250], [25.0720, 121.5235]] },
+      { rank: 9, name: '民權大橋（內湖往松山）', area: '內湖 / 松山', lat: 25.0664, lon: 121.5735, speed: 17, freeSpeed: 23, travelSec: 133, freeSec: 98, confidence: '99.0%', note: '跨河橋樑瓶頸，車速降幅高達 -26.1%，民權東路三段另有延誤 +134 秒。', coords: [[25.0672, 121.5825], [25.0664, 121.5735], [25.0642, 121.5630]] },
+      { rank: 10, name: '基隆路一段（市府－信義段）', area: '信義區', lat: 25.0372, lon: 121.5620, speed: 25, freeSpeed: 34, travelSec: 77, freeSec: 57, confidence: '95.0%', note: '絕對車速降幅最大（-9 km/h / -26.5%），鄰近永吉路車道封閉（+208 秒）。', coords: [[25.0445, 121.5655], [25.0372, 121.5620], [25.0285, 121.5575]] },
+    ].map((d) => {
+      const speedDrop = d.freeSpeed - d.speed;
+      const speedDropPct = Number(((speedDrop / d.freeSpeed) * 100).toFixed(1));
+      const delaySec = d.travelSec - d.freeSec;
+      const delayPct = Number(((delaySec / d.freeSec) * 100).toFixed(1));
+      return { ...d, speedDrop, speedDropPct, delaySec, delayPct };
+    });
+
+    // Taipei Rivers (WGS-84 simplified geometries)
+    const RIVERS = [
+      { name: '基隆河', coords: [[25.095, 121.505], [25.084, 121.519], [25.076, 121.531], [25.078, 121.552], [25.068, 121.566], [25.061, 121.577], [25.055, 121.589], [25.059, 121.598]] },
+      { name: '淡水河 / 新店溪', coords: [[25.094, 121.506], [25.065, 121.506], [25.042, 121.502], [25.022, 121.514], [25.012, 121.529], [25.004, 121.539]] },
+    ];
+
+    // Taipei Base Arterial Road Network
+    const BASE_ROADS = [
+      [[25.045, 121.512], [25.045, 121.568], [25.055, 121.592]], // 市民大道 + 環東
+      [[25.041, 121.512], [25.041, 121.585]], // 忠孝東西路
+      [[25.033, 121.515], [25.033, 121.576]], // 信義路
+      [[25.062, 121.514], [25.062, 121.564]], // 民權東西路
+      [[25.074, 121.527], [25.024, 121.527]], // 新生高架
+      [[25.086, 121.518], [25.048, 121.518]], // 承德路
+      [[25.038, 121.520], [25.011, 121.538]], // 羅斯福路
+    ];
+
+    // Top Live Lane Closures from TomTom Incidents MCP
+    const INCIDENT_PINS = [
+      { label: '永吉路封閉 +208s', lat: 25.0432, lon: 121.5712 },
+      { label: '木柵交流道 +185s', lat: 25.0075, lon: 121.5780 },
+      { label: '中山北路五段 +153s', lat: 25.0910, lon: 121.5268 },
+      { label: '堤頂大道一段 +142s', lat: 25.0705, lon: 121.5745 },
+      { label: '民權東路三段 +134s', lat: 25.0622, lon: 121.5415 },
+    ];
+
+    let selectedRank = 1;
+    let sortMode = 'delay';
+    let zoomLevel = 1;
+
+    const BOUNDS = { minLat: 25.003, maxLat: 25.096, minLng: 121.501, maxLng: 121.598 };
+    const SVG_W = 720, SVG_H = 460;
+    function proj(lat, lon) {
+      return [
+        Number((((lon - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * (SVG_W - 56) + 28).toFixed(1)),
+        Number((((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * (SVG_H - 48) + 24).toFixed(1)),
+      ];
+    }
+
+    function fmtMinSec(sec) {
+      const m = Math.floor(sec / 60), s = sec % 60;
+      return m > 0 ? `${m}分${String(s).padStart(2, '0')}秒` : `${s}秒`;
+    }
+
+    function renderGis() {
+      const vp = document.getElementById('gisViewport');
+      const showRivers = document.getElementById('layerRivers').checked;
+      const showBase = document.getElementById('layerBaseRoads').checked;
+      const showTop10 = document.getElementById('layerTop10').checked;
+      const showInc = document.getElementById('layerIncidents').checked;
+
+      const cx = SVG_W / 2, cy = SVG_H / 2;
+      vp.setAttribute('transform', `translate(${cx}, ${cy}) scale(${zoomLevel}) translate(${-cx}, ${-cy})`);
+
+      let html = '';
+
+      // Coordinate Grid
+      for (let i = 1; i <= 5; i++) html += `<line x1="${(SVG_W / 6) * i}" y1="0" x2="${(SVG_W / 6) * i}" y2="${SVG_H}" stroke="var(--border)" stroke-width="0.7" stroke-dasharray="3 4" />`;
+      for (let j = 1; j <= 4; j++) html += `<line x1="0" y1="${(SVG_H / 5) * j}" x2="${SVG_W}" y2="${(SVG_H / 5) * j}" stroke="var(--border)" stroke-width="0.7" stroke-dasharray="3 4" />`;
+
+      // Rivers
+      if (showRivers) {
+        for (const r of RIVERS) {
+          const pts = r.coords.map(([lat, lon]) => proj(lat, lon).join(',')).join(' ');
+          html += `<polyline points="${pts}" fill="none" stroke="var(--chart-1)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" opacity="0.18" />`;
+          html += `<polyline points="${pts}" fill="none" stroke="var(--chart-1)" stroke-width="2" stroke-linecap="round" opacity="0.45" />`;
+        }
+      }
+
+      // Base Arterial Network
+      if (showBase) {
+        for (const line of BASE_ROADS) {
+          const pts = line.map(([lat, lon]) => proj(lat, lon).join(',')).join(' ');
+          html += `<polyline points="${pts}" fill="none" stroke="var(--muted-foreground)" stroke-width="2" stroke-linecap="round" opacity="0.28" />`;
+        }
+      }
+
+      // District Labels
+      const zones = [
+        { name: '士林區', lat: 25.090, lon: 121.520 },
+        { name: '內湖科學園區', lat: 25.086, lon: 121.576 },
+        { name: '中山區', lat: 25.064, lon: 121.528 },
+        { name: '松山區', lat: 25.058, lon: 121.563 },
+        { name: '大安區', lat: 25.028, lon: 121.542 },
+        { name: '信義區 / 101', lat: 25.034, lon: 121.575 },
+        { name: '文山區', lat: 25.008, lon: 121.555 },
+      ];
+      for (const z of zones) {
+        const [zx, zy] = proj(z.lat, z.lon);
+        html += `<text x="${zx}" y="${zy}" font-size="12" fill="var(--muted-foreground)" opacity="0.6" text-anchor="middle">${z.name}</text>`;
+      }
+
+      // Top 10 Highlighted Bottleneck Corridors + Pins
+      if (showTop10) {
+        for (const item of TOP10) {
+          const isSel = item.rank === selectedRank;
+          const color = item.delayPct >= 25 ? 'var(--error)' : 'var(--warning)';
+          const pts = item.coords.map(([lat, lon]) => proj(lat, lon).join(',')).join(' ');
+          html += `<polyline class="gis-seg" data-rank="${item.rank}" points="${pts}" fill="none" stroke="${color}" stroke-width="${isSel ? 7.5 : 4.5}" stroke-linecap="round" stroke-linejoin="round" opacity="${isSel ? 1 : 0.78}" />`;
+        }
+
+        for (const item of TOP10) {
+          const [x, y] = proj(item.lat, item.lon);
+          const r = item.rank === selectedRank ? 14 : 11;
+          const fill = item.delayPct >= 25 ? 'var(--error)' : 'var(--warning)';
+          html += `
+            <g class="gis-pin" data-rank="${item.rank}">
+              ${item.rank === selectedRank ? `<circle cx="${x}" cy="${y}" r="20" fill="none" stroke="${fill}" stroke-width="2" stroke-dasharray="3 2" />` : ''}
+              <circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="var(--card)" stroke-width="2.2" />
+              <text x="${x}" y="${y + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">${item.rank}</text>
+              <title>#${item.rank} ${item.name}：即時 ${item.speed} km/h，延遲 +${item.delaySec} 秒 (+${item.delayPct}%)</title>
+            </g>
+          `;
+        }
+      }
+
+      // Live Lane Closures
+      if (showInc) {
+        for (const inc of INCIDENT_PINS) {
+          const [x, y] = proj(inc.lat, inc.lon);
+          html += `<g><polygon points="${x},${y - 7} ${x + 6.5},${y + 5} ${x - 6.5},${y + 5}" fill="var(--error)" stroke="var(--card)" stroke-width="1.4" /><title>${inc.label}</title></g>`;
+        }
+      }
+
+      vp.innerHTML = html;
+      vp.querySelectorAll('[data-rank]').forEach((el) => {
+        el.addEventListener('click', () => {
+          selectedRank = Number(el.getAttribute('data-rank'));
+          renderGis();
+          renderInspector();
+          renderTable();
+        });
+      });
+    }
+
+    function renderInspector() {
+      const item = TOP10.find((d) => d.rank === selectedRank) || TOP10[0];
+      const badgeCls = item.delayPct >= 25 ? 'bg-[var(--error)]/15 text-[var(--error)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+      document.getElementById('inspector').innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${badgeCls}">第 ${item.rank} 名 · ${item.area}</span>
+          <span class="text-xs font-mono text-[var(--muted-foreground)]">${item.lat.toFixed(4)}, ${item.lon.toFixed(4)}</span>
+        </div>
+        <h3 class="text-lg font-semibold leading-snug">${item.name}</h3>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">即時 / 自由流速</div>
+            <div class="text-lg font-bold tabular-nums">${item.speed} <span class="text-xs font-normal text-[var(--muted-foreground)]">/ ${item.freeSpeed} km/h</span></div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">車速延遲降幅</div>
+            <div class="text-lg font-bold tabular-nums text-[var(--warning)]">-${item.speedDrop} km/h <span class="text-xs font-normal">(-${item.speedDropPct}%)</span></div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">平均旅行時間</div>
+            <div class="text-base font-bold tabular-nums">${fmtMinSec(item.travelSec)}</div>
+            <div class="text-xs text-[var(--muted-foreground)]">自由流 ${fmtMinSec(item.freeSec)}</div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">旅行時間差異</div>
+            <div class="text-base font-bold tabular-nums text-[var(--error)]">+${item.delaySec} 秒</div>
+            <div class="text-xs text-[var(--muted-foreground)]">多耗時 +${item.delayPct}%</div>
+          </div>
+        </div>
+        <p class="text-xs leading-relaxed text-[var(--muted-foreground)] pt-1 border-t border-[var(--border)]">${item.note}（信心度 ${item.confidence}）</p>
+      `;
+
+      const quick = document.getElementById('quickRankBtns');
+      quick.innerHTML = TOP10.map((d) => `<button type="button" data-qrank="${d.rank}" class="px-2 py-1 rounded-md text-xs font-mono border ${d.rank === selectedRank ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]'} cursor-pointer">#${d.rank}</button>`).join('');
+      quick.querySelectorAll('[data-qrank]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedRank = Number(btn.getAttribute('data-qrank'));
+          renderGis();
+          renderInspector();
+          renderTable();
+        });
+      });
+    }
+
+    function renderCharts() {
+      document.getElementById('delayChart').innerHTML = TOP10.map((d) => `
+        <div class="space-y-1 cursor-pointer" data-pick="${d.rank}">
+          <div class="flex items-center justify-between text-xs"><span class="font-medium truncate pr-2">#${d.rank} ${d.name}</span><span class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">+${d.delaySec}秒 (+${d.delayPct}%)</span></div>
+          <div class="h-4 rounded bg-[var(--background)] border border-[var(--border)] overflow-hidden"><div class="h-full rounded-r" style="width:${Math.max(4, Math.round((d.delaySec / 460) * 100))}%; background:${d.delayPct >= 25 ? 'var(--error)' : 'var(--warning)'}"></div></div>
+        </div>`).join('');
+
+      document.getElementById('speedChart').innerHTML = TOP10.map((d) => `
+        <div class="space-y-1 cursor-pointer" data-pick="${d.rank}">
+          <div class="flex items-center justify-between text-xs"><span class="font-medium truncate pr-2">#${d.rank} ${d.name}</span><span class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">${d.speed} / ${d.freeSpeed} km/h (-${d.speedDropPct}%)</span></div>
+          <div class="relative h-4 rounded bg-[var(--background)] border border-[var(--border)] overflow-hidden">
+            <div class="absolute inset-y-0 left-0 bg-[var(--muted-foreground)]/20" style="width:${Math.round((d.freeSpeed / 40) * 100)}%"></div>
+            <div class="absolute inset-y-0 left-0 rounded-r" style="width:${Math.round((d.speed / 40) * 100)}%; background:${d.speedDropPct >= 24 ? 'var(--error)' : 'var(--chart-1)'}"></div>
+          </div>
+        </div>`).join('');
+
+      document.querySelectorAll('[data-pick]').forEach((el) => {
+        el.addEventListener('click', () => {
+          selectedRank = Number(el.getAttribute('data-pick'));
+          renderGis();
+          renderInspector();
+          renderTable();
+        });
+      });
+    }
+
+    function renderTable() {
+      const sorted = [...TOP10].sort((a, b) => sortMode === 'pct' ? b.speedDropPct - a.speedDropPct : b.delaySec - a.delaySec);
+      document.getElementById('top10Body').innerHTML = sorted.map((d, idx) => `
+        <tr data-row-rank="${d.rank}" class="row-click ${d.rank === selectedRank ? 'bg-[var(--secondary)]/60' : 'hover:bg-[var(--background)]/70'}">
+          <td class="py-2.5 px-2.5 font-mono font-bold">#${idx + 1}</td>
+          <td class="py-2.5 px-2.5 font-medium">${d.name}</td>
+          <td class="py-2.5 px-2.5 text-xs text-[var(--muted-foreground)]">${d.area}</td>
+          <td class="py-2.5 px-2.5 text-right font-mono tabular-nums">${d.speed} / ${d.freeSpeed} km/h</td>
+          <td class="py-2.5 px-2.5 text-right font-mono tabular-nums text-[var(--warning)]">-${d.speedDrop} km/h (-${d.speedDropPct}%)</td>
+          <td class="py-2.5 px-2.5 text-right font-mono tabular-nums">${fmtMinSec(d.travelSec)}</td>
+          <td class="py-2.5 px-2.5 text-right font-mono tabular-nums text-[var(--muted-foreground)]">${fmtMinSec(d.freeSec)}</td>
+          <td class="py-2.5 px-2.5 text-right font-mono tabular-nums font-semibold text-[var(--error)]">+${d.delaySec}秒 (+${d.delayPct}%)</td>
+        </tr>`).join('');
+
+      document.querySelectorAll('[data-row-rank]').forEach((row) => {
+        row.addEventListener('click', () => {
+          selectedRank = Number(row.getAttribute('data-row-rank'));
+          renderGis();
+          renderInspector();
+          renderTable();
+        });
+      });
+    }
+
+    // ---------- Sandbox-Safe Export Helpers ----------
+    const exportModal = document.getElementById('exportModal');
+    const exportModalTitle = document.getElementById('exportModalTitle');
+    const exportModalHint = document.getElementById('exportModalHint');
+    const exportModalText = document.getElementById('exportModalText');
+    const copyStatus = document.getElementById('copyStatus');
+    const triggerPrintBtn = document.getElementById('triggerPrintBtn');
+
+    function openExportModal({ title, hint, content, showPrint }) {
+      exportModalTitle.textContent = title;
+      exportModalHint.textContent = hint;
+      exportModalText.value = content;
+      copyStatus.textContent = '';
+      triggerPrintBtn.classList.toggle('hidden', !showPrint);
+      exportModal.classList.remove('hidden');
+    }
+
+    function buildCsv() {
+      const rows = [
+        ['排名', '路段名稱', '區域', '即時車速(km/h)', '自由流車速(km/h)', '車速降幅(km/h)', '車速降幅(%)', '平均旅行時間(秒)', '自由流旅行時間(秒)', '旅行時間延遲(秒)', '延遲比例(%)'],
+        ...TOP10.map((d) => [d.rank, d.name, d.area, d.speed, d.freeSpeed, d.speedDrop, d.speedDropPct, d.travelSec, d.freeSec, d.delaySec, d.delayPct]),
+      ];
+      return rows.map((r) => r.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(',')).join('\n');
+    }
+
+    function buildMarkdown() {
+      const table = TOP10.map((d) => `| #${d.rank} | ${d.name} | ${d.area} | ${d.speed}/${d.freeSpeed} km/h | -${d.speedDrop} km/h (-${d.speedDropPct}%) | ${fmtMinSec(d.travelSec)} | ${fmtMinSec(d.freeSec)} | +${d.delaySec}秒 (+${d.delayPct}%) |`).join('\n');
+      return `# 台北平日早上尖峰十大重要塞車路段分析報表\n採集時間：2026-12-25 09:33 (UTC+8)｜資料來源：TomTom Traffic Analytics MCP\n\n| 排名 | 路段名稱 | 區域 | 即時/自由流速 | 車速延遲 | 平均旅行時間 | 自由流時間 | 旅行時間差異 |\n|---:|---|---|---:|---:|---:|---:|---:|\n${table}`;
+    }
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const csv = buildCsv();
+      try {
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'taipei_morning_peak_top10.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {}
+      openExportModal({
+        title: '匯出 CSV 報表（可直接貼入 Excel / Google Sheets）',
+        hint: '若預覽視窗受瀏覽器沙盒限制未自動下載檔案，請點「一鍵複製內容」貼上存成 .csv 或直接貼入試算表。',
+        content: csv,
+        showPrint: false,
+      });
+    });
+
+    document.getElementById('exportPdfBtn').addEventListener('click', () => {
+      openExportModal({
+        title: '列印 / 轉存 PDF 與完整報告匯出',
+        hint: '預覽沙盒可能會阻擋直接呼叫列印視窗；您可按 Ctrl+P / Cmd+P，或一鍵複製下方完整 Markdown 報告貼至 Word / Google Docs 匯出 PDF。',
+        content: buildMarkdown(),
+        showPrint: true,
+      });
+    });
+
+    triggerPrintBtn.addEventListener('click', () => {
+      exportModal.classList.add('hidden');
+      setTimeout(() => { try { window.print(); } catch {} }, 100);
+    });
+
+    document.getElementById('copyExportBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(exportModalText.value);
+        copyStatus.textContent = '✓ 已複製到剪貼簿！';
+      } catch {
+        exportModalText.select();
+        document.execCommand('copy');
+        copyStatus.textContent = '✓ 已複製到剪貼簿！';
+      }
+    });
+
+    ['closeExportModal', 'closeExportBtn2'].forEach((id) => document.getElementById(id).addEventListener('click', () => exportModal.classList.add('hidden')));
+    ['layerRivers', 'layerBaseRoads', 'layerTop10', 'layerIncidents'].forEach((id) => document.getElementById(id).addEventListener('change', renderGis));
+    document.getElementById('zoomInBtn').addEventListener('click', () => { zoomLevel = Math.min(2.2, Number((zoomLevel + 0.25).toFixed(2))); renderGis(); });
+    document.getElementById('zoomOutBtn').addEventListener('click', () => { zoomLevel = Math.max(0.8, Number((zoomLevel - 0.25).toFixed(2))); renderGis(); });
+    document.getElementById('zoomResetBtn').addEventListener('click', () => { zoomLevel = 1; renderGis(); });
+
+    const sortDelayBtn = document.getElementById('sortDelayBtn');
+    const sortPctBtn = document.getElementById('sortPctBtn');
+    sortDelayBtn.addEventListener('click', () => {
+      sortMode = 'delay';
+      sortDelayBtn.className = 'px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+      sortPctBtn.className = 'px-2.5 py-1 rounded-md font-medium border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer';
+      renderTable();
+    });
+    sortPctBtn.addEventListener('click', () => {
+      sortMode = 'pct';
+      sortPctBtn.className = 'px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+      sortDelayBtn.className = 'px-2.5 py-1 rounded-md font-medium border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer';
+      renderTable();
+    });
+
+    renderGis();
+    renderInspector();
+    renderCharts();
+    renderTable();
+  </script>
+</body>
+</html>

@@ -5,6 +5,7 @@ const reportId = params.get('id');
 
 const els = {
   rerunBtn: document.getElementById('rerunBtn'),
+  exportCsvBtn: document.getElementById('exportCsvBtn'),
   copyMarkdownBtn: document.getElementById('copyMarkdownBtn'),
   printReportBtn: document.getElementById('printReportBtn'),
   reportStatusPill: document.getElementById('reportStatusPill'),
@@ -547,6 +548,7 @@ function renderCompletedReport(report) {
   // Render narrative markdown
   els.narrativeContent.innerHTML = renderMarkdown(report.reportMarkdown || '');
   els.narrativeSection.classList.remove('hidden');
+  els.exportCsvBtn?.classList.remove('hidden');
   els.copyMarkdownBtn.classList.remove('hidden');
   els.printReportBtn.classList.remove('hidden');
 }
@@ -782,6 +784,54 @@ els.rerunBtn.addEventListener('click', () => {
   if (reportId) {
     runReportStreaming(reportId);
   }
+});
+
+els.exportCsvBtn?.addEventListener('click', () => {
+  if (!currentReport) return;
+  const viz = currentReport.visualization || {};
+  const rows = [['分類', '項目名稱', '數值/座標', '單位/類別', '備註說明']];
+
+  for (const k of viz.kpis || []) {
+    rows.push(['KPI', k.label || '', k.value ?? '', k.unit || '', k.delta || '']);
+  }
+  for (const m of viz.map?.markers || []) {
+    rows.push([
+      'GIS 標記',
+      m.title || '',
+      `${m.lat ?? ''}, ${m.lng ?? ''}`,
+      m.category || '',
+      m.detail || '',
+    ]);
+  }
+  for (const chart of viz.charts || []) {
+    const labels = chart.labels || [];
+    for (const ds of chart.datasets || []) {
+      labels.forEach((lbl, idx) => {
+        rows.push([
+          `圖表:${chart.title || ''}`,
+          lbl,
+          ds.data?.[idx] ?? '',
+          ds.label || '',
+          '',
+        ]);
+      });
+    }
+  }
+
+  const csv =
+    '\uFEFF' +
+    rows
+      .map((r) => r.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
+      .join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `tomtom-report-${currentReport.id || 'export'}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 els.copyMarkdownBtn.addEventListener('click', async () => {

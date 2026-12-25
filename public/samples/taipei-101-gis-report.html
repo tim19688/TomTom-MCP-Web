@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台北 101 周邊道路交通分析與 GIS 視覺化報表</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #f9f8f6;
+      --card: #ffffff;
+      --foreground: #17181a;
+      --muted-foreground: #5a616d;
+      --border: rgba(23, 24, 26, 0.12);
+      --primary: #17181a;
+      --primary-foreground: #ffffff;
+      --secondary: #f2f0eb;
+      --secondary-foreground: #17181a;
+      --success: #147a4c;
+      --warning: #b45309;
+      --error: #df1b12;
+      --chart-1: #2563eb;
+      --chart-2: #d97706;
+      --chart-3: #0d9488;
+      --chart-4: #64748b;
+    }
+    .gis-road { transition: stroke-width 0.16s ease, opacity 0.16s ease; cursor: pointer; }
+    .gis-road:hover { stroke-width: 7.5; }
+    .gis-node { cursor: pointer; transition: transform 0.15s ease; transform-box: fill-box; transform-origin: center; }
+    .gis-node:hover { transform: scale(1.18); }
+    .bar-hover { transition: opacity 0.15s ease; cursor: pointer; }
+    .bar-hover:hover { opacity: 0.82; }
+    @media print { .no-print { display: none !important; } }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-1.5 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--success)]/15 text-[var(--success)]">TomTom 雙 MCP 實測</span>
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">採集時間：2026-12-25 09:16 (UTC+8)</span>
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--warning)]/15 text-[var(--warning)]">MOVE Area Analytics：403 權限推估</span>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--foreground)]">
+            台北 101 周邊道路即時路況、平日／假日 07:00–09:00 對比與 GIS 視覺化報表
+          </h1>
+          <p class="text-sm text-[var(--muted-foreground)]">
+            整合 TomTom Maps MCP 地理編碼與 Traffic Analytics MCP 6 大連外幹道即時車流、5 處進行中交通事件及車流來源軸線分析。
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 no-print">
+          <button id="exportCsvBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-[var(--foreground)] transition cursor-pointer">
+            匯出 CSV 報表
+          </button>
+          <button id="exportPdfBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+            列印 / 匯出報告
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- KPI Strip -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="關鍵交通指標">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">周邊 6 幹道平均即時車速</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--warning)]">20.7</span>
+          <span class="text-xs text-[var(--muted-foreground)]">km/h</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">自由流基準平均 24.3 km/h（-15%）</div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">最壅塞核心路段</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--error)]">15</span>
+          <span class="text-xs text-[var(--muted-foreground)]">km/h · 市府路</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">自由流 21 km/h · 路口雙向施工中</div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">最大延誤交通事件</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--error)]">+147</span>
+          <span class="text-xs text-[var(--muted-foreground)]">秒 · 共 5 處事件</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">永吉路 120 巷車道封閉（往松信路）</div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">主要車流流入來源</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--foreground)]">北 / 西向</span>
+          <span class="text-xs text-[var(--muted-foreground)]">合計 65%</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">忠孝東路 35% ＋ 基隆路 30%</div>
+      </div>
+    </section>
+
+    <!-- Interactive GIS Map + Feature Inspector -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden" aria-label="互動式 GIS 地圖">
+      <div class="p-4 sm:px-6 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-[var(--foreground)]">互動式 GIS 交通空間視覺化圖層（WGS-84 座標投影）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">點擊地圖上任一道路、車流來源箭頭或交通事件標記，即可檢視完整 TomTom 實測數據</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs no-print">
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerRoads" checked class="accent-[var(--primary)]" />
+            <span>幹道車流</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerInflow" checked class="accent-[var(--primary)]" />
+            <span>車流來源方向</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerIncidents" checked class="accent-[var(--primary)]" />
+            <span>事件／施工</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerPolygon" checked class="accent-[var(--primary)]" />
+            <span>監測區域</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3">
+        <div class="lg:col-span-2 relative bg-[var(--background)] border-b lg:border-b-0 lg:border-r border-[var(--border)]">
+          <div class="absolute top-3 right-3 z-10 flex items-center gap-1.5 no-print">
+            <button id="zoomInBtn" type="button" class="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm font-semibold hover:bg-[var(--secondary)] cursor-pointer" title="放大">+</button>
+            <button id="zoomOutBtn" type="button" class="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm font-semibold hover:bg-[var(--secondary)] cursor-pointer" title="縮小">−</button>
+            <button id="zoomResetBtn" type="button" class="px-2.5 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium hover:bg-[var(--secondary)] cursor-pointer">重設</button>
+          </div>
+
+          <svg id="gisSvg" viewBox="0 0 720 460" class="w-full h-[360px] sm:h-[440px] block select-none" role="img" aria-label="台北 101 周邊 GIS 路況圖">
+            <defs>
+              <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-1)" />
+              </marker>
+              <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-2)" />
+              </marker>
+              <marker id="arrowTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-3)" />
+              </marker>
+            </defs>
+            <g id="gisViewport"></g>
+          </svg>
+
+          <div class="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--muted-foreground)]">
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--success)]"></span>順暢（達自由流）</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--warning)]"></span>輕中度壅塞</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[var(--error)]"></span>顯著壅塞／事件施工</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3 h-0.5 bg-[var(--chart-1)] inline-block"></span>主要車流流入軸線</span>
+          </div>
+        </div>
+
+        <aside class="p-5 flex flex-col justify-between gap-4 bg-[var(--card)]">
+          <div id="inspectorBody" class="space-y-3"></div>
+          <div class="pt-3 border-t border-[var(--border)] space-y-2">
+            <div class="text-xs font-medium text-[var(--muted-foreground)]">快速定位圖徵</div>
+            <div id="quickJumpBtns" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Statistical Charts Grid -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5" aria-label="交通統計圖表">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-[var(--foreground)]">6 大連外幹道：即時車速 vs 自由流車速</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">單位：km/h（實測數據 · 2026-12-25 09:16）</p>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--chart-1)]"></span>即時車速</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--muted-foreground)]/35"></span>自由流</span>
+          </div>
+        </div>
+        <div id="speedChartContainer" class="space-y-3"></div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-[var(--foreground)]">平日 vs 假日 07:00–09:00 交通對比</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">MOVE Area Analytics 回傳 403，此處以即時基準進行時段趨勢推估</p>
+          </div>
+          <div class="inline-flex rounded-lg border border-[var(--border)] p-0.5 text-xs no-print">
+            <button id="metricSpeedBtn" type="button" class="px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">平均車速</button>
+            <button id="metricCongestionBtn" type="button" class="px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] cursor-pointer">壅塞率</button>
+          </div>
+        </div>
+        <div id="weekdayWeekendChart" class="w-full"></div>
+        <div class="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--border)] text-xs">
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="font-semibold text-[var(--foreground)]">平日 07:00–09:00（週一至五）</div>
+            <div class="text-[var(--muted-foreground)] mt-1">通勤向心車流集中於基隆路與忠孝東路，預估平均車速 <strong>12–15 km/h</strong>、壅塞率 <strong>~45%</strong>。</div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="font-semibold text-[var(--foreground)]">假日 07:00–09:00（週六、日）</div>
+            <div class="text-[var(--muted-foreground)] mt-1">信義商圈尚未營業，全區維持接近自由流，預估平均車速 <strong>25–28 km/h</strong>、壅塞率 <strong>&lt;10%</strong>。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4 lg:col-span-2">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-base font-semibold text-[var(--foreground)]">車流主要來源方向分析（幹道流入權重與 O/D 說明）</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">依據各連外幹道車速壓力、旅行時間基數與事件瓶頸推估主要匯入方向</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">
+            TomTom MCP 目前未開放 O/D 旅次矩陣 API
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
+          <div class="flex justify-center">
+            <svg id="inflowDonut" viewBox="0 0 220 220" class="w-48 h-48"></svg>
+          </div>
+          <div class="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3" id="inflowCards"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Structured Data Tables -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 space-y-5" aria-label="完整數據報表">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+        <h2 class="text-base font-semibold text-[var(--foreground)]">台北 101 周邊道路與事件完整報表</h2>
+        <div class="flex items-center gap-2 text-xs no-print">
+          <button data-tab="roads" class="tab-btn px-3 py-1.5 rounded-lg font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">道路車流總表 (6)</button>
+          <button data-tab="incidents" class="tab-btn px-3 py-1.5 rounded-lg font-medium border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">即時事件與施工 (5)</button>
+          <button data-tab="advice" class="tab-btn px-3 py-1.5 rounded-lg font-medium border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">行動建議與權限說明</button>
+        </div>
+      </div>
+
+      <div id="tab-roads" class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+              <th class="py-2.5 px-3 font-medium">道路名稱</th>
+              <th class="py-2.5 px-3 font-medium">方位／角色</th>
+              <th class="py-2.5 px-3 font-medium text-right">即時車速</th>
+              <th class="py-2.5 px-3 font-medium text-right">自由流車速</th>
+              <th class="py-2.5 px-3 font-medium text-right">路段旅行時間</th>
+              <th class="py-2.5 px-3 font-medium">狀態評估</th>
+              <th class="py-2.5 px-3 font-medium text-right">信心指數</th>
+            </tr>
+          </thead>
+          <tbody id="roadsTableBody" class="divide-y divide-[var(--border)]"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-incidents" class="hidden overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+              <th class="py-2.5 px-3 font-medium">事件類型</th>
+              <th class="py-2.5 px-3 font-medium">發生地點／路段</th>
+              <th class="py-2.5 px-3 font-medium">嚴重程度</th>
+              <th class="py-2.5 px-3 font-medium text-right">預估延誤</th>
+              <th class="py-2.5 px-3 font-medium">交通影響說明</th>
+            </tr>
+          </thead>
+          <tbody id="incidentsTableBody" class="divide-y divide-[var(--border)]"></tbody>
+        </table>
+      </div>
+
+      <div id="tab-advice" class="hidden grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+        <div class="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2">
+          <h3 class="font-semibold text-[var(--foreground)]">即時通行與改道建議</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-[var(--muted-foreground)]">
+            <li><strong class="text-[var(--foreground)]">避開市府路施工瓶頸</strong>：市府路與基隆路一段交界雙向施工中，車速降至 15 km/h，建議改走松智路（18 km/h、維持自由流）。</li>
+            <li><strong class="text-[var(--foreground)]">善用基隆路動脈</strong>：基隆路一段目前維持 22 km/h 自由流，是西側進出信義計畫區最穩定路徑。</li>
+            <li><strong class="text-[var(--foreground)]">北離避開永吉路 120 巷</strong>：該處車道封閉造成 +147 秒重大延誤，北向離開信義區建議提前改道忠孝東路五段或松仁路。</li>
+          </ul>
+        </div>
+
+        <div class="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2">
+          <h3 class="font-semibold text-[var(--foreground)]">資料來源與 MOVE Portal 權限說明</h3>
+          <ul class="list-disc pl-5 space-y-1.5 text-[var(--muted-foreground)]">
+            <li><strong class="text-[var(--foreground)]">100% 即時實測</strong>：6 條道路即時車速、自由流、旅行時間、信心指數與 5 處交通事件均由 TomTom MCP 實時抓取。</li>
+            <li><strong class="text-[var(--foreground)]">歷史 Area Analytics 403</strong>：呼叫 <code>tomtom-area-analytics-stats</code> 時收到 HTTP 403；若在 MOVE Portal 開通 Area Analytics API 權限，即可自動替換為過去 31 天逐時實測值。</li>
+            <li><strong class="text-[var(--foreground)]">O/D 旅次矩陣</strong>：官方 MCP 尚未開放 O/D Matrix API，建議搭配 MOVE Portal 網頁版 O/D Analysis 模組或於現有 9 個監控路口新增台北 101 周邊路口取得逐分鐘轉向流向。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Sandbox-Safe Export Modal (CSV / Markdown / Print Helper) -->
+  <div id="exportModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-xl">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 id="exportModalTitle" class="text-base font-semibold text-[var(--foreground)]">報表匯出</h3>
+          <p id="exportModalHint" class="text-xs text-[var(--muted-foreground)] mt-0.5"></p>
+        </div>
+        <button id="closeExportModal" type="button" class="text-lg leading-none px-2 py-1 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">&times;</button>
+      </div>
+      <textarea id="exportModalText" rows="10" readonly class="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-xs font-mono text-[var(--foreground)] focus:outline-none"></textarea>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span id="copyStatus" class="text-xs text-[var(--success)]"></span>
+        <div class="flex items-center gap-2">
+          <button id="copyExportBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">一鍵複製內容</button>
+          <button id="triggerPrintBtn" type="button" class="hidden px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">嘗試瀏覽器列印</button>
+          <button id="closeExportBtn2" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const ROADS = [
+      { id: 'zhongxiao', name: '忠孝東路五段', role: '北側主幹道（主要流入）', speed: 32, freeFlow: 41, travelTimeSec: 2265, status: '輕微延誤', tone: 'warn', confidence: '99.9%', lat: 25.0410, lng: 121.5655, coords: [[25.0412, 121.5545], [25.0410, 121.5655], [25.0408, 121.5745]] },
+      { id: 'keelung', name: '基隆路一段', role: '西側南北向動脈（主要流入）', speed: 22, freeFlow: 22, travelTimeSec: 198, status: '順暢', tone: 'good', confidence: '100%', lat: 25.0355, lng: 121.5608, coords: [[25.0442, 121.5648], [25.0378, 121.5618], [25.0332, 121.5596], [25.0278, 121.5572]] },
+      { id: 'xinyi', name: '信義路五段', role: '南側東西向幹道', speed: 20, freeFlow: 23, travelTimeSec: 206, status: '輕微壅塞', tone: 'warn', confidence: '100%', lat: 25.0331, lng: 121.5646, coords: [[25.0332, 121.5545], [25.0331, 121.5646], [25.0330, 121.5740]] },
+      { id: 'songzhi', name: '松智路', role: '101 東側替代道路', speed: 18, freeFlow: 18, travelTimeSec: 140, status: '順暢', tone: 'good', confidence: '100%', lat: 25.0354, lng: 121.5662, coords: [[25.0406, 121.5662], [25.0354, 121.5662], [25.0312, 121.5662]] },
+      { id: 'songren', name: '松仁路', role: '東側南北向幹道', speed: 17, freeFlow: 21, travelTimeSec: 541, status: '中度延誤', tone: 'warn', confidence: '89.9%', lat: 25.0352, lng: 121.5688, coords: [[25.0408, 121.5688], [25.0352, 121.5688], [25.0282, 121.5688]] },
+      { id: 'cityhall', name: '市府路', role: '101 西側核心道路（施工瓶頸）', speed: 15, freeFlow: 21, travelTimeSec: 165, status: '顯著壅塞', tone: 'danger', confidence: '98.0%', lat: 25.0365, lng: 121.5637, coords: [[25.0405, 121.5637], [25.0365, 121.5637], [25.0331, 121.5637]] },
+    ];
+
+    const INCIDENTS = [
+      { id: 'inc-yongji', type: '車道封閉', location: '永吉路 120 巷附近（往松信路方向）', severity: '重大 (Major)', delaySec: 147, detail: '車道封閉導致顯著回堵，為目前區域內最大延誤事件（+147 秒）。', lat: 25.0432, lng: 121.5712 },
+      { id: 'inc-cityhall-n', type: '道路施工', location: '市府路 × 基隆路一段交界（北向）', severity: '中度 (Moderate)', delaySec: 55, detail: '路口道路維護施工，直接壓低市府路車速至 15 km/h。', lat: 25.0382, lng: 121.5625 },
+      { id: 'inc-cityhall-s', type: '道路施工', location: '市府路 × 基隆路一段交界（南向）', severity: '中度 (Moderate)', delaySec: 45, detail: '雙向施工縮減車道寬度，行經需提早變換車道。', lat: 25.0368, lng: 121.5622 },
+      { id: 'inc-tonghua', type: '道路施工', location: '通化街 101 巷周邊', severity: '輕微 (Minor)', delaySec: 30, detail: '局部道路維護，影響信義路西側車流匯出。', lat: 25.0308, lng: 121.5558 },
+      { id: 'inc-anhe', type: '道路施工', location: '安和路二段周邊', severity: '輕微 (Minor)', delaySec: 25, detail: '局部施工，對西向進入信義區車流造成輕微減速。', lat: 25.0318, lng: 121.5538 },
+    ];
+
+    const INFLOWS = [
+      { id: 'inflow-north', name: '北向來源（忠孝東路五段）', share: 35, colorVar: 'var(--chart-1)', marker: 'url(#arrowBlue)', desc: '來自南港、松山與忠孝東路主軸之通勤與商務車流，旅行時間基數最高。', coords: [[25.0440, 121.5695], [25.0410, 121.5658], [25.0360, 121.5648]] },
+      { id: 'inflow-west', name: '西向來源（基隆路一段）', share: 30, colorVar: 'var(--chart-2)', marker: 'url(#arrowAmber)', desc: '銜接市民大道、大安區與永和／公館方向之南北向主軸，目前流速最穩定。', coords: [[25.0398, 121.5550], [25.0362, 121.5605], [25.0342, 121.5636]] },
+      { id: 'inflow-se', name: '東／南向來源（松仁路・信義路五段）', share: 25, colorVar: 'var(--chart-3)', marker: 'url(#arrowTeal)', desc: '來自象山、吳興街、木柵與信義快速道路方向，受松仁路局部壅塞影響較緩慢。', coords: [[25.0286, 121.5715], [25.0326, 121.5686], [25.0337, 121.5653]] },
+      { id: 'inflow-local', name: '信義計畫區內循環與其他支線', share: 10, colorVar: 'var(--chart-4)', marker: null, desc: '區內商辦接駁、松壽路／松智路短程移動及停車場進出車流。', coords: null },
+    ];
+
+    const LANDMARKS = [
+      { id: 'lm-101', name: '台北 101（核心目標）', lat: 25.0339, lng: 121.5644, detail: 'WGS-84: 25.0339, 121.5644 · 金融與商圈核心節點' },
+      { id: 'lm-cityhall', name: '台北市政府', lat: 25.0375, lng: 121.5637, detail: 'WGS-84: 25.0375, 121.5637 · 鄰近市府轉運站與市府路施工點' },
+    ];
+
+    const MONITOR_POLYGON = [[25.0422, 121.5582], [25.0422, 121.5712], [25.0305, 121.5712], [25.0305, 121.5582]];
+    const WEEKDAY_WEEKEND = [
+      { slot: '07:00–07:30', weekdaySpeed: 19, weekendSpeed: 28, weekdayCong: 26, weekendCong: 6 },
+      { slot: '07:30–08:00', weekdaySpeed: 15, weekendSpeed: 27, weekdayCong: 41, weekendCong: 7 },
+      { slot: '08:00–08:30', weekdaySpeed: 12, weekendSpeed: 26, weekdayCong: 52, weekendCong: 9 },
+      { slot: '08:30–09:00', weekdaySpeed: 13, weekendSpeed: 25, weekdayCong: 48, weekendCong: 10 },
+    ];
+
+    const BOUNDS = { minLat: 25.0272, maxLat: 25.0452, minLng: 121.5522, maxLng: 121.5758 };
+    const SVG_W = 720, SVG_H = 460;
+    function project(lat, lng) {
+      return [
+        Number((((lng - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * (SVG_W - 60) + 30).toFixed(1)),
+        Number((((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * (SVG_H - 50) + 25).toFixed(1)),
+      ];
+    }
+    function toneColor(t) { return t === 'good' ? 'var(--success)' : t === 'danger' ? 'var(--error)' : 'var(--warning)'; }
+    function toneBadgeClass(t) { return t === 'good' ? 'bg-[var(--success)]/15 text-[var(--success)]' : t === 'danger' ? 'bg-[var(--error)]/15 text-[var(--error)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'; }
+
+    let zoomLevel = 1;
+    let selectedFeatureId = 'cityhall';
+
+    function renderGisMap() {
+      const vp = document.getElementById('gisViewport');
+      const showRoads = document.getElementById('layerRoads').checked;
+      const showInflow = document.getElementById('layerInflow').checked;
+      const showIncidents = document.getElementById('layerIncidents').checked;
+      const showPolygon = document.getElementById('layerPolygon').checked;
+      const cx = SVG_W / 2, cy = SVG_H / 2;
+      vp.setAttribute('transform', `translate(${cx}, ${cy}) scale(${zoomLevel}) translate(${-cx}, ${-cy})`);
+
+      let html = '';
+      for (let i = 1; i <= 5; i++) html += `<line x1="${(SVG_W / 6) * i}" y1="0" x2="${(SVG_W / 6) * i}" y2="${SVG_H}" stroke="var(--border)" stroke-width="0.7" stroke-dasharray="3 4" />`;
+      for (let j = 1; j <= 4; j++) html += `<line x1="0" y1="${(SVG_H / 5) * j}" x2="${SVG_W}" y2="${(SVG_H / 5) * j}" stroke="var(--border)" stroke-width="0.7" stroke-dasharray="3 4" />`;
+
+      if (showPolygon) {
+        const pts = MONITOR_POLYGON.map(([lat, lng]) => project(lat, lng).join(',')).join(' ');
+        html += `<polygon points="${pts}" fill="var(--chart-1)" fill-opacity="0.07" stroke="var(--chart-1)" stroke-width="1.5" stroke-dasharray="6 4" />`;
+        const [lx, ly] = project(25.0420, 121.5586);
+        html += `<text x="${lx + 6}" y="${ly + 16}" font-size="12" fill="var(--muted-foreground)">台北 101 核心監測區 (1.3 km × 1.3 km)</text>`;
+      }
+
+      if (showRoads) {
+        for (const road of ROADS) {
+          const pts = road.coords.map(([lat, lng]) => project(lat, lng).join(',')).join(' ');
+          const isSel = selectedFeatureId === road.id;
+          const color = toneColor(road.tone);
+          html += `<polyline class="gis-road" data-feature="${road.id}" points="${pts}" fill="none" stroke="${color}" stroke-width="${isSel ? 7.5 : 5}" stroke-linecap="round" stroke-linejoin="round" opacity="${isSel ? 1 : 0.85}" />`;
+          const [mx, my] = project(road.lat, road.lng);
+          html += `<g class="gis-node" data-feature="${road.id}"><circle cx="${mx}" cy="${my}" r="${isSel ? 8 : 6}" fill="${color}" stroke="var(--card)" stroke-width="2.2" /><rect x="${mx + 9}" y="${my - 11}" width="${road.name.length * 12 + 44}" height="20" rx="5" fill="var(--card)" stroke="var(--border)" stroke-width="1" opacity="0.94" /><text x="${mx + 14}" y="${my + 3}" font-size="12" font-weight="600" fill="var(--foreground)">${road.name} ${road.speed}</text></g>`;
+        }
+      }
+
+      if (showInflow) {
+        for (const inf of INFLOWS) {
+          if (!inf.coords) continue;
+          const pts = inf.coords.map(([lat, lng]) => project(lat, lng).join(',')).join(' ');
+          const isSel = selectedFeatureId === inf.id;
+          html += `<polyline class="gis-road" data-feature="${inf.id}" points="${pts}" fill="none" stroke="${inf.colorVar}" stroke-width="${isSel ? 4.5 : 3}" stroke-dasharray="7 5" marker-end="${inf.marker}" opacity="0.92" />`;
+          const [sx, sy] = project(inf.coords[0][0], inf.coords[0][1]);
+          html += `<g class="gis-node" data-feature="${inf.id}"><rect x="${sx - 34}" y="${sy - 11}" width="72" height="20" rx="10" fill="${inf.colorVar}" /><text x="${sx + 2}" y="${sy + 3}" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">流入 ${inf.share}%</text></g>`;
+        }
+      }
+
+      for (const lm of LANDMARKS) {
+        const [x, y] = project(lm.lat, lm.lng);
+        const is101 = lm.id === 'lm-101';
+        html += `<g class="gis-node" data-feature="${lm.id}"><circle cx="${x}" cy="${y}" r="${is101 ? 10 : 7}" fill="var(--foreground)" stroke="var(--card)" stroke-width="2.5" /><text x="${x}" y="${y + (is101 ? 22 : -12)}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground)">${is101 ? '★ 台北 101' : '台北市政府'}</text></g>`;
+      }
+
+      if (showIncidents) {
+        for (const inc of INCIDENTS) {
+          const [x, y] = project(inc.lat, inc.lng);
+          const isSel = selectedFeatureId === inc.id;
+          html += `<g class="gis-node" data-feature="${inc.id}"><polygon points="${x},${y - 9} ${x + 8.5},${y + 7} ${x - 8.5},${y + 7}" fill="var(--error)" stroke="var(--card)" stroke-width="1.8" /><text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">!</text>${isSel ? `<circle cx="${x}" cy="${y}" r="14" fill="none" stroke="var(--error)" stroke-width="1.6" stroke-dasharray="3 2" />` : ''}</g>`;
+        }
+      }
+
+      vp.innerHTML = html;
+      vp.querySelectorAll('[data-feature]').forEach((el) => {
+        el.addEventListener('click', () => {
+          selectedFeatureId = el.getAttribute('data-feature');
+          renderGisMap();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderInspector() {
+      const box = document.getElementById('inspectorBody');
+      const road = ROADS.find((r) => r.id === selectedFeatureId);
+      const inc = INCIDENTS.find((i) => i.id === selectedFeatureId);
+      const inf = INFLOWS.find((i) => i.id === selectedFeatureId);
+      const lm = LANDMARKS.find((l) => l.id === selectedFeatureId);
+
+      if (road) {
+        const ratio = Math.round((road.speed / road.freeFlow) * 100);
+        box.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="px-2.5 py-0.5 rounded-full text-xs font-medium ${toneBadgeClass(road.tone)}">即時車流 · ${road.status}</span><span class="text-xs font-mono text-[var(--muted-foreground)]">${road.lat.toFixed(4)}, ${road.lng.toFixed(4)}</span></div><div><h3 class="text-lg font-semibold">${road.name}</h3><p class="text-xs text-[var(--muted-foreground)]">${road.role}</p></div><div class="grid grid-cols-2 gap-2.5 pt-1"><div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]"><div class="text-xs text-[var(--muted-foreground)]">即時車速</div><div class="text-xl font-bold tabular-nums">${road.speed} <span class="text-xs font-normal text-[var(--muted-foreground)]">km/h</span></div></div><div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]"><div class="text-xs text-[var(--muted-foreground)]">自由流基準</div><div class="text-xl font-bold tabular-nums">${road.freeFlow} <span class="text-xs font-normal text-[var(--muted-foreground)]">km/h</span></div></div><div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]"><div class="text-xs text-[var(--muted-foreground)]">路段旅行時間</div><div class="text-lg font-semibold tabular-nums">${road.travelTimeSec} 秒</div></div><div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]"><div class="text-xs text-[var(--muted-foreground)]">維持率 / 信心</div><div class="text-lg font-semibold tabular-nums">${ratio}% · ${road.confidence}</div></div></div>`;
+      } else if (inc) {
+        box.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--error)]/15 text-[var(--error)]">${inc.type} · ${inc.severity}</span><span class="text-xs font-mono text-[var(--muted-foreground)]">${inc.lat.toFixed(4)}, ${inc.lng.toFixed(4)}</span></div><h3 class="text-base font-semibold">${inc.location}</h3><div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]"><div class="text-xs text-[var(--muted-foreground)]">預估延誤時間</div><div class="text-2xl font-bold tabular-nums text-[var(--error)]">+${inc.delaySec} 秒</div></div><p class="text-xs leading-relaxed text-[var(--muted-foreground)]">${inc.detail}</p>`;
+      } else if (inf) {
+        box.innerHTML = `<span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--primary)]/15 text-[var(--primary)]">車流來源軸線</span><h3 class="text-base font-semibold">${inf.name}</h3><div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]"><div class="text-xs text-[var(--muted-foreground)]">預估流入權重占比</div><div class="text-2xl font-bold tabular-nums">${inf.share}%</div></div><p class="text-xs leading-relaxed text-[var(--muted-foreground)]">${inf.desc}</p>`;
+      } else if (lm) {
+        box.innerHTML = `<span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">核心地標</span><h3 class="text-base font-semibold">${lm.name}</h3><p class="text-xs leading-relaxed text-[var(--muted-foreground)]">${lm.detail}</p>`;
+      }
+    }
+
+    function renderQuickJump() {
+      const items = [
+        { id: 'cityhall', label: '市府路 (15)' },
+        { id: 'zhongxiao', label: '忠孝東路 (32)' },
+        { id: 'keelung', label: '基隆路 (22)' },
+        { id: 'inc-yongji', label: '永吉路封閉 (+147s)' },
+        { id: 'inflow-north', label: '北向流入 35%' },
+        { id: 'lm-101', label: '台北 101' },
+      ];
+      const container = document.getElementById('quickJumpBtns');
+      container.innerHTML = items.map((item) => `<button type="button" data-jump="${item.id}" class="px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">${item.label}</button>`).join('');
+      container.querySelectorAll('[data-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedFeatureId = btn.getAttribute('data-jump');
+          renderGisMap();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderSpeedChart() {
+      const el = document.getElementById('speedChartContainer');
+      el.innerHTML = ROADS.map((r) => `
+        <div class="space-y-1 bar-hover" data-road-click="${r.id}">
+          <div class="flex items-center justify-between text-xs"><span class="font-medium">${r.name}</span><span class="font-mono tabular-nums text-[var(--muted-foreground)]">${r.speed} / ${r.freeFlow} km/h · ${r.status}</span></div>
+          <div class="relative h-5 rounded-md bg-[var(--background)] border border-[var(--border)] overflow-hidden">
+            <div class="absolute inset-y-0 left-0 bg-[var(--muted-foreground)]/20" style="width:${Math.round((r.freeFlow / 45) * 100)}%"></div>
+            <div class="absolute inset-y-0 left-0 rounded-r-md" style="width:${Math.round((r.speed / 45) * 100)}%; background:${toneColor(r.tone)}"></div>
+          </div>
+        </div>`).join('');
+      el.querySelectorAll('[data-road-click]').forEach((row) => {
+        row.addEventListener('click', () => {
+          selectedFeatureId = row.getAttribute('data-road-click');
+          renderGisMap();
+          renderInspector();
+        });
+      });
+    }
+
+    let activeMetric = 'speed';
+    function renderWeekdayWeekendChart() {
+      const container = document.getElementById('weekdayWeekendChart');
+      const isSpeed = activeMetric === 'speed';
+      const maxVal = isSpeed ? 32 : 60;
+      const unit = isSpeed ? 'km/h' : '%';
+      const w = 480, h = 210, padL = 38, padB = 34, padT = 22, chartW = w - padL - 16, chartH = h - padT - padB, groupW = chartW / WEEKDAY_WEEKEND.length;
+      let svg = `<svg viewBox="0 0 ${w} ${h}" class="w-full h-auto block">`;
+      for (let t = 0; t <= 4; t++) {
+        const val = Math.round((maxVal / 4) * t);
+        const y = padT + chartH - (val / maxVal) * chartH;
+        svg += `<line x1="${padL}" y1="${y}" x2="${w - 10}" y2="${y}" stroke="var(--border)" stroke-width="1" /><text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--muted-foreground)">${val}</text>`;
+      }
+      WEEKDAY_WEEKEND.forEach((d, idx) => {
+        const v1 = isSpeed ? d.weekdaySpeed : d.weekdayCong;
+        const v2 = isSpeed ? d.weekendSpeed : d.weekendCong;
+        const gx = padL + idx * groupW + groupW * 0.16;
+        const bw = Math.min(28, groupW * 0.28);
+        const h1 = (v1 / maxVal) * chartH, h2 = (v2 / maxVal) * chartH;
+        const y1 = padT + chartH - h1, y2 = padT + chartH - h2;
+        svg += `<rect class="bar-hover" x="${gx}" y="${y1}" width="${bw}" height="${h1}" rx="4" fill="var(--error)" opacity="0.88" /><text x="${gx + bw / 2}" y="${y1 - 5}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">${v1}</text>`;
+        svg += `<rect class="bar-hover" x="${gx + bw + 6}" y="${y2}" width="${bw}" height="${h2}" rx="4" fill="var(--success)" opacity="0.88" /><text x="${gx + bw + 6 + bw / 2}" y="${y2 - 5}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">${v2}</text>`;
+        svg += `<text x="${gx + bw + 3}" y="${h - 10}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${d.slot}</text>`;
+      });
+      svg += `</svg><div class="flex items-center justify-center gap-5 text-xs text-[var(--muted-foreground)] mt-1"><span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--error)]"></span>平日 (Mon–Fri) ${unit}</span><span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--success)]"></span>假日 (Sat–Sun) ${unit}</span></div>`;
+      container.innerHTML = svg;
+    }
+
+    function renderInflowBreakdown() {
+      const svg = document.getElementById('inflowDonut');
+      const r = 74, cx = 110, cy = 110, circumference = 2 * Math.PI * r;
+      let offset = 0;
+      let markup = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--border)" stroke-width="26" />`;
+      for (const inf of INFLOWS) {
+        const segLen = (inf.share / 100) * circumference;
+        markup += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${inf.colorVar}" stroke-width="26" stroke-dasharray="${segLen.toFixed(1)} ${(circumference - segLen).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" />`;
+        offset += segLen;
+      }
+      markup += `<text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="18" font-weight="700" fill="var(--foreground)">65%</text><text x="${cx}" y="${cy + 15}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">北＋西向主力</text>`;
+      svg.innerHTML = markup;
+      document.getElementById('inflowCards').innerHTML = INFLOWS.map((inf) => `<div class="p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1"><div class="flex items-center justify-between gap-2"><span class="inline-flex items-center gap-2 text-xs font-semibold"><span class="w-2.5 h-2.5 rounded-full" style="background:${inf.colorVar}"></span>${inf.name}</span><span class="text-sm font-bold tabular-nums">${inf.share}%</span></div><p class="text-xs text-[var(--muted-foreground)] leading-relaxed">${inf.desc}</p></div>`).join('');
+    }
+
+    function renderTables() {
+      document.getElementById('roadsTableBody').innerHTML = ROADS.map((r) => `<tr class="hover:bg-[var(--background)]/70"><td class="py-2.5 px-3 font-medium">${r.name}</td><td class="py-2.5 px-3 text-xs text-[var(--muted-foreground)]">${r.role}</td><td class="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">${r.speed} km/h</td><td class="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--muted-foreground)]">${r.freeFlow} km/h</td><td class="py-2.5 px-3 text-right font-mono tabular-nums">${r.travelTimeSec} 秒</td><td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-xs font-medium ${toneBadgeClass(r.tone)}">${r.status}</span></td><td class="py-2.5 px-3 text-right font-mono tabular-nums text-xs text-[var(--muted-foreground)]">${r.confidence}</td></tr>`).join('');
+      document.getElementById('incidentsTableBody').innerHTML = INCIDENTS.map((inc) => `<tr class="hover:bg-[var(--background)]/70"><td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--error)]/15 text-[var(--error)]">${inc.type}</span></td><td class="py-2.5 px-3 font-medium">${inc.location}</td><td class="py-2.5 px-3 text-xs text-[var(--muted-foreground)]">${inc.severity}</td><td class="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[var(--error)]">+${inc.delaySec} 秒</td><td class="py-2.5 px-3 text-xs text-[var(--muted-foreground)]">${inc.detail}</td></tr>`).join('');
+    }
+
+    // ---------- Sandbox-Safe Export Helpers ----------
+    const exportModal = document.getElementById('exportModal');
+    const exportModalTitle = document.getElementById('exportModalTitle');
+    const exportModalHint = document.getElementById('exportModalHint');
+    const exportModalText = document.getElementById('exportModalText');
+    const copyStatus = document.getElementById('copyStatus');
+    const triggerPrintBtn = document.getElementById('triggerPrintBtn');
+
+    function openExportModal({ title, hint, content, showPrint }) {
+      exportModalTitle.textContent = title;
+      exportModalHint.textContent = hint;
+      exportModalText.value = content;
+      copyStatus.textContent = '';
+      triggerPrintBtn.classList.toggle('hidden', !showPrint);
+      exportModal.classList.remove('hidden');
+    }
+
+    function buildCsvContent() {
+      const rows = [
+        ['道路名稱', '方位與角色', '即時車速(km/h)', '自由流車速(km/h)', '旅行時間(秒)', '狀態評估', '信心指數', '緯度', '經度'],
+        ...ROADS.map((r) => [r.name, r.role, r.speed, r.freeFlow, r.travelTimeSec, r.status, r.confidence, r.lat, r.lng]),
+      ];
+      return rows.map((row) => row.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(',')).join('\n');
+    }
+
+    function buildMarkdownReport() {
+      const roadLines = ROADS.map((r) => `| ${r.name} | ${r.speed} km/h | ${r.freeFlow} km/h | ${r.travelTimeSec} 秒 | ${r.status} | ${r.confidence} |`).join('\n');
+      const incLines = INCIDENTS.map((i) => `- **${i.type}**｜${i.location}（+${i.delaySec} 秒）：${i.detail}`).join('\n');
+      return `# 台北 101 周邊道路交通分析報表\n採集時間：2026-12-25 09:16 (UTC+8)｜資料來源：TomTom 雙 MCP\n\n## 一、6 大連外幹道即時車流\n| 道路名稱 | 即時車速 | 自由流車速 | 路段旅行時間 | 狀態評估 | 信心指數 |\n|---|---:|---:|---:|---|---:|\n${roadLines}\n\n## 二、即時交通事件與施工\n${incLines}\n\n## 三、平日 vs 假日 07:00–09:00 對比（推估）\n- 平日 07:00–09:00：預估平均車速 12–15 km/h、壅塞率 ~45%\n- 假日 07:00–09:00：預估平均車速 25–28 km/h、壅塞率 <10%\n\n## 四、車流主要來源方向\n- 北向（忠孝東路五段）：35%\n- 西向（基隆路一段）：30%\n- 東／南向（松仁路・信義路五段）：25%\n- 區內及其他：10%`;
+    }
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const csv = buildCsvContent();
+      try {
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'taipei_101_traffic_report.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {}
+      openExportModal({
+        title: '匯出 CSV 報表（可直接貼入 Excel / Google Sheets）',
+        hint: '若預覽視窗受瀏覽器沙盒限制未自動下載檔案，請點「一鍵複製內容」貼上存成 .csv 或直接貼入試算表。',
+        content: csv,
+        showPrint: false,
+      });
+    });
+
+    document.getElementById('exportPdfBtn').addEventListener('click', () => {
+      openExportModal({
+        title: '列印 / 轉存 PDF 與完整報告匯出',
+        hint: '預覽沙盒可能會阻擋直接呼叫列印視窗；您可按 Ctrl+P / Cmd+P，或一鍵複製下方完整 Markdown 報告貼至 Word / Google Docs 匯出 PDF。',
+        content: buildMarkdownReport(),
+        showPrint: true,
+      });
+    });
+
+    triggerPrintBtn.addEventListener('click', () => {
+      exportModal.classList.add('hidden');
+      setTimeout(() => { try { window.print(); } catch {} }, 100);
+    });
+
+    document.getElementById('copyExportBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(exportModalText.value);
+        copyStatus.textContent = '✓ 已複製到剪貼簿！';
+      } catch {
+        exportModalText.select();
+        document.execCommand('copy');
+        copyStatus.textContent = '✓ 已複製到剪貼簿！';
+      }
+    });
+
+    ['closeExportModal', 'closeExportBtn2'].forEach((id) => {
+      document.getElementById(id).addEventListener('click', () => exportModal.classList.add('hidden'));
+    });
+
+    ['layerRoads', 'layerInflow', 'layerIncidents', 'layerPolygon'].forEach((id) => document.getElementById(id).addEventListener('change', renderGisMap));
+    document.getElementById('zoomInBtn').addEventListener('click', () => { zoomLevel = Math.min(2.2, Number((zoomLevel + 0.25).toFixed(2))); renderGisMap(); });
+    document.getElementById('zoomOutBtn').addEventListener('click', () => { zoomLevel = Math.max(0.8, Number((zoomLevel - 0.25).toFixed(2))); renderGisMap(); });
+    document.getElementById('zoomResetBtn').addEventListener('click', () => { zoomLevel = 1; renderGisMap(); });
+
+    const metricSpeedBtn = document.getElementById('metricSpeedBtn');
+    const metricCongBtn = document.getElementById('metricCongestionBtn');
+    metricSpeedBtn.addEventListener('click', () => {
+      activeMetric = 'speed';
+      metricSpeedBtn.className = 'px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+      metricCongBtn.className = 'px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] cursor-pointer';
+      renderWeekdayWeekendChart();
+    });
+    metricCongBtn.addEventListener('click', () => {
+      activeMetric = 'congestion';
+      metricCongBtn.className = 'px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+      metricSpeedBtn.className = 'px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] cursor-pointer';
+      renderWeekdayWeekendChart();
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-tab');
+        document.querySelectorAll('.tab-btn').forEach((b) => { b.className = 'tab-btn px-3 py-1.5 rounded-lg font-medium border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer'; });
+        btn.className = 'tab-btn px-3 py-1.5 rounded-lg font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+        ['roads', 'incidents', 'advice'].forEach((t) => document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== target));
+      });
+    });
+
+    renderGisMap();
+    renderInspector();
+    renderQuickJump();
+    renderSpeedChart();
+    renderWeekdayWeekendChart();
+    renderInflowBreakdown();
+    renderTables();
+  </script>
+</body>
+</html>
