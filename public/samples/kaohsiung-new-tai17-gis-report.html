@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>高雄新台17線通車對翠華路早尖峰交通影響分析與 GIS 視覺化報表</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #f9f8f6;
+      --card: #ffffff;
+      --foreground: #17181a;
+      --muted-foreground: #5a616d;
+      --border: rgba(23, 24, 26, 0.12);
+      --primary: #17181a;
+      --primary-foreground: #ffffff;
+      --secondary: #f2f0eb;
+      --secondary-foreground: #17181a;
+      --success: #147a4c;
+      --warning: #b45309;
+      --error: #df1b12;
+      --chart-1: #2563eb;
+      --chart-2: #d97706;
+      --chart-3: #0d9488;
+      --chart-4: #64748b;
+    }
+    .gis-road { transition: stroke-width 0.16s ease, opacity 0.16s ease; cursor: pointer; }
+    .gis-road:hover { stroke-width: 8; }
+    .gis-node { cursor: pointer; transition: transform 0.15s ease; transform-box: fill-box; transform-origin: center; }
+    .gis-node:hover { transform: scale(1.18); }
+    .bar-hover { transition: opacity 0.15s ease; cursor: pointer; }
+    .bar-hover:hover { opacity: 0.82; }
+    @media print { .no-print { display: none !important; } }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-1.5 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--success)]/15 text-[var(--success)]">TomTom MCP 即時實測 (2026-12-25)</span>
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--primary)]/15 text-[var(--primary)]">高市交通局 / 內政部官方評估</span>
+            <span class="px-2.5 py-0.5 rounded-full font-medium bg-[var(--warning)]/15 text-[var(--warning)]">現況：北段已通車 · 南段進度 75%</span>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--foreground)]">
+            高雄新台 17 線通車對翠華路早尖峰車流轉移、車速、容量與旅行時間分析
+          </h1>
+          <p class="text-sm text-[var(--muted-foreground)]">
+            結合 TomTom MCP 左營－楠梓－鼓山即時路況實測，對照高雄市政府交通局與內政部全線通車前後早尖峰（07:00–09:00）車流轉移與服務水準差異。
+          </p>
+        </div>
+        <div class="flex items-center gap-2 no-print">
+          <button id="exportCsvBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">匯出 CSV 報表</button>
+          <button id="exportPdfBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">列印 / 匯出報告</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- KPI Strip -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">翠華路預期車流轉移量</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--chart-1)]">30%–50%</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">全線貫通後由新台 17 線分流承接</div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">橋頭－左營旅行時間節省</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--success)]">-15 分鐘</span>
+          <span class="text-xs text-[var(--muted-foreground)]">(-30%)</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">行車距離縮短 2.6 km (-26%)</div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">翠華路中段現況實測車速</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--error)]">22</span>
+          <span class="text-xs text-[var(--muted-foreground)]">km/h (自由流 35)</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">較自由流降速 -37.1% · 延遲 +60.6%</div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1">
+        <div class="text-xs text-[var(--muted-foreground)]">翠華路早尖峰服務水準 (LOS)</div>
+        <div class="flex items-baseline gap-1.5">
+          <span class="text-2xl font-bold tabular-nums text-[var(--success)]">E–F → A–D</span>
+        </div>
+        <div class="text-xs text-[var(--muted-foreground)]">搭配拓寬雙向 8 車道，維持 D 級以上</div>
+      </div>
+    </section>
+
+    <!-- Interactive GIS Map (Kaohsiung Nanzi - Zuoying - Gushan) -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden" aria-label="高雄新台17線與翠華路簡易 GIS 地圖">
+      <div class="p-4 sm:px-6 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold">高雄左楠鼓廊帶互動式 GIS 地圖（新台 17 線 vs 翠華路車流轉移）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">WGS-84 座標投影 · 點擊任一路段、轉移箭頭或事件標記即可檢視 TomTom 實測與工程數據</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs no-print">
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerNew17" checked class="accent-[var(--primary)]" />
+            <span>新台 17 線</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerCuihua" checked class="accent-[var(--primary)]" />
+            <span>翠華路 / 軍校路</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerShift" checked class="accent-[var(--primary)]" />
+            <span>車流轉移方向</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--background)] cursor-pointer select-none">
+            <input type="checkbox" id="layerIncidents" checked class="accent-[var(--primary)]" />
+            <span>即時壅塞事件</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3">
+        <div class="lg:col-span-2 relative bg-[var(--background)] border-b lg:border-b-0 lg:border-r border-[var(--border)]">
+          <div class="absolute top-3 right-3 z-10 flex items-center gap-1.5 no-print">
+            <button id="zoomInBtn" type="button" class="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm font-semibold hover:bg-[var(--secondary)] cursor-pointer">+</button>
+            <button id="zoomOutBtn" type="button" class="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm font-semibold hover:bg-[var(--secondary)] cursor-pointer">−</button>
+            <button id="zoomResetBtn" type="button" class="px-2.5 h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium hover:bg-[var(--secondary)] cursor-pointer">重設</button>
+          </div>
+
+          <svg id="khGis" viewBox="0 0 720 470" class="w-full h-[370px] sm:h-[450px] block select-none" role="img" aria-label="高雄新台17線與翠華路 GIS 圖">
+            <defs>
+              <marker id="shiftArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-1)" />
+              </marker>
+            </defs>
+            <g id="gisViewport"></g>
+          </svg>
+
+          <div class="px-4 py-2.5 border-t border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--muted-foreground)]">
+            <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-1 rounded bg-[var(--success)] inline-block"></span>新台 17 線北段（已通車）</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-1 rounded border-b-2 border-dashed border-[var(--chart-1)] inline-block"></span>新台 17 線南段（施工中 75%）</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-1 rounded bg-[var(--error)] inline-block"></span>翠華路現況瓶頸段</span>
+            <span class="inline-flex items-center gap-1.5"><span class="text-[var(--error)] font-bold">▲</span>TomTom 即時車道封閉</span>
+          </div>
+        </div>
+
+        <aside class="p-5 flex flex-col justify-between gap-4 bg-[var(--card)]">
+          <div id="inspector" class="space-y-3"></div>
+          <div class="pt-3 border-t border-[var(--border)] space-y-2">
+            <div class="text-xs font-medium text-[var(--muted-foreground)]">快速切換檢視路段</div>
+            <div id="quickBtns" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Statistical Charts Grid -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <!-- Chart 1: Live TomTom Speed vs Free-Flow across 7 corridors -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold">TomTom MCP 即時實測：各路段車速 vs 自由流 (km/h)</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">2026-12-25 週五上午實測 · 呈現南段未全通前翠華路仍為主要瓶頸</p>
+          </div>
+        </div>
+        <div id="liveSpeedChart" class="space-y-3"></div>
+      </div>
+
+      <!-- Chart 2: Before vs After Full Opening (Morning Peak Comparison) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold">早尖峰通車前後效益對比（現況 vs 全線貫通後）</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">依據高市交通局評估與 TomTom 實測基準對照</p>
+          </div>
+          <div class="inline-flex rounded-lg border border-[var(--border)] p-0.5 text-xs no-print">
+            <button id="baTimeBtn" type="button" class="px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">旅行時間</button>
+            <button id="baSpeedBtn" type="button" class="px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] cursor-pointer">平均車速</button>
+            <button id="baCapBtn" type="button" class="px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] cursor-pointer">容量負荷 V/C</button>
+          </div>
+        </div>
+        <div id="beforeAfterChart" class="w-full"></div>
+        <div id="beforeAfterNote" class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs text-[var(--muted-foreground)] leading-relaxed"></div>
+      </div>
+
+      <!-- Chart 3: Corridor Volume Shift & Capacity Analysis -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4 lg:col-span-2">
+        <h2 class="text-base font-semibold">早尖峰四大核心面向總結：車流轉移 × 車速 × 車流容量 × 旅行時間</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
+          <div class="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1.5">
+            <div class="font-semibold text-sm text-[var(--foreground)]">1. 車輛轉移（分流效果）</div>
+            <p class="text-[var(--muted-foreground)] leading-relaxed">
+              新台 17 線自德民路截彎取直穿越海軍基地西側直通南門圓環，預估轉移原台 17 線／翠華路 <strong class="text-[var(--foreground)]">30%–50%</strong> 早尖峰過境車流（楠梓、橋頭、高大特區往鼓山／美術館）。
+            </p>
+          </div>
+          <div class="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1.5">
+            <div class="font-semibold text-sm text-[var(--foreground)]">2. 平均車速變化</div>
+            <p class="text-[var(--muted-foreground)] leading-relaxed">
+              TomTom 實測新台 17 線北段達 <strong class="text-[var(--foreground)]">42 km/h</strong>（自由流），但翠華路中段仍僅 <strong class="text-[var(--error)]">22 km/h</strong>（-37%）。全線貫通分流後，翠華路早尖峰車速預期可回升至 <strong class="text-[var(--success)]">32–36 km/h</strong>。
+            </p>
+          </div>
+          <div class="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1.5">
+            <div class="font-semibold text-sm text-[var(--foreground)]">3. 車流容量與服務水準</div>
+            <p class="text-[var(--muted-foreground)] leading-relaxed">
+              翠華路已完成拓寬為<strong class="text-[var(--foreground)]">雙向 8 車道</strong>，加上新台 17 線 30–40 米路幅雙廊帶並行，總容量大幅提升；翠華路尖峰服務水準由 <strong class="text-[var(--error)]">E–F 級</strong>改善為 <strong class="text-[var(--success)]">A–D 級</strong>（V/C 由 ~0.98 降至 ~0.68）。
+            </p>
+          </div>
+          <div class="p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1.5">
+            <div class="font-semibold text-sm text-[var(--foreground)]">4. 旅行時間與新瓶頸</div>
+            <p class="text-[var(--muted-foreground)] leading-relaxed">
+              橋頭至左營／鼓山車程縮短 <strong class="text-[var(--success)]">2.6 公里、省約 15 分鐘 (-30%)</strong>；惟須留意南段終點匯入南門圓環、馬卡道路與中華一路（現況實測僅 <strong class="text-[var(--error)]">16 km/h</strong>）之新匯流壓力。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Data Table -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 space-y-4">
+      <h2 class="text-base font-semibold">TomTom MCP 高雄左楠鼓 7 大監測路段即時實測總表</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+              <th class="py-2.5 px-3 font-medium">廊帶</th>
+              <th class="py-2.5 px-3 font-medium">監測路段</th>
+              <th class="py-2.5 px-3 font-medium text-right">即時車速</th>
+              <th class="py-2.5 px-3 font-medium text-right">自由流車速</th>
+              <th class="py-2.5 px-3 font-medium text-right">車速折損</th>
+              <th class="py-2.5 px-3 font-medium text-right">路段旅行時間</th>
+              <th class="py-2.5 px-3 font-medium text-right">延遲差異</th>
+            </tr>
+          </thead>
+          <tbody id="flowsTableBody" class="divide-y divide-[var(--border)]"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Sandbox-Safe Export Modal -->
+  <div id="exportModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-xl">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 id="exportModalTitle" class="text-base font-semibold">報表匯出</h3>
+          <p id="exportModalHint" class="text-xs text-[var(--muted-foreground)] mt-0.5"></p>
+        </div>
+        <button id="closeExportModal" type="button" class="text-lg leading-none px-2 py-1 text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">&times;</button>
+      </div>
+      <textarea id="exportModalText" rows="10" readonly class="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-xs font-mono text-[var(--foreground)] focus:outline-none"></textarea>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span id="copyStatus" class="text-xs text-[var(--success)]"></span>
+        <div class="flex items-center gap-2">
+          <button id="copyExportBtn" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">一鍵複製內容</button>
+          <button id="triggerPrintBtn" type="button" class="hidden px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">嘗試瀏覽器列印</button>
+          <button id="closeExportBtn2" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] cursor-pointer">關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SEGMENTS = [
+      { id: 'nt17_n', corridor: '新台17線', name: '新台17線北段（典昌路－德中路）', speed: 42, freeSpeed: 42, travelSec: 1767, freeSec: 1767, lat: 22.7285, lon: 120.2735, tone: 'good', status: '已通車・順暢', note: '2022年6月已通車，維持 42 km/h 自由流，有效承接高大特區與橋頭濱海車流。', coords: [[22.742, 120.270], [22.7285, 120.2735], [22.718, 120.2755]] },
+      { id: 'nt17_s', corridor: '新台17線', name: '新台17線北段南端（德民路－中海路）', speed: 36, freeSpeed: 45, travelSec: 488, freeSec: 390, lat: 22.7118, lon: 120.2772, tone: 'warn', status: '南段一期進度 89%', note: '南段施工銜接點目前降速 -20% (+98秒)，待南段貫通至南門圓環後將消除匯流斷點。', coords: [[22.718, 120.2755], [22.7118, 120.2772], [22.696, 120.2815]] },
+      { id: 'nt17_future', corridor: '新台17線', name: '新台17線南段二三期（中海路－南門圓環）', speed: 42, freeSpeed: 45, travelSec: 420, freeSec: 390, lat: 22.6835, lon: 120.2825, tone: 'future', status: '施工中（總進度 75%）', note: '預計 2 年內全線貫通，穿越海軍基地西側直通南門圓環與馬卡道路，預估分流翠華路 30%–50% 車流。', coords: [[22.696, 120.2815], [22.6835, 120.2825], [22.668, 120.2855], [22.656, 120.2880]] },
+      { id: 'cuihua_n', corridor: '翠華路', name: '翠華路北段（左營大路－世運大道）', speed: 32, freeSpeed: 39, travelSec: 2179, freeSec: 1788, lat: 22.6995, lon: 120.2962, tone: 'warn', status: '輕中度延誤', note: '鄰近台積電楠梓園區，現況延誤 +391 秒 (+21.9%)，已完成雙向 8 車道拓寬。', coords: [[22.716, 120.301], [22.6995, 120.2962], [22.688, 120.2945]] },
+      { id: 'cuihua_m', corridor: '翠華路', name: '翠華路中段（蓮池潭－大中二路）', speed: 22, freeSpeed: 35, travelSec: 53, freeSec: 33, lat: 22.6815, lon: 120.2932, tone: 'danger', status: '現況核心瓶頸', note: 'TomTom 實測降速達 -37.1%（延遲 +60.6%），受國10左營端匝道匯流與車道封閉 (+103s) 影響最劇。', coords: [[22.688, 120.2945], [22.6815, 120.2932], [22.670, 120.2912]] },
+      { id: 'cuihua_s', corridor: '翠華路', name: '翠華路南段（明誠四路－美術館）', speed: 21, freeSpeed: 21, travelSec: 286, freeSec: 286, lat: 22.6602, lon: 120.2895, tone: 'warn', status: '市區慢速段', note: '進入鼓山美術館生活圈，路口號誌密集，未來需防範新台17線南端匯入之二次壅塞。', coords: [[22.670, 120.2912], [22.6602, 120.2895], [22.650, 120.2885]] },
+      { id: 'junxiao', corridor: '軍校路', name: '軍校路（左營海軍基地側）', speed: 42, freeSpeed: 42, travelSec: 416, freeSec: 416, lat: 22.7005, lon: 120.2865, tone: 'good', status: '順暢', note: '目前為新台17線北段與左營舊城之主要聯絡替代道，實測維持自由流 42 km/h。', coords: [[22.716, 120.286], [22.7005, 120.2865], [22.682, 120.286]] },
+      { id: 'zhonghua', corridor: '中華一路', name: '中華一路（美術館－內惟段）', speed: 16, freeSpeed: 16, travelSec: 176, freeSec: 176, lat: 22.6585, lon: 120.2945, tone: 'danger', status: '南端匯流注意區', note: '鼓山美術館核心幹道，現況均速僅 16 km/h，新台17線全通後將承接南下分流車潮。', coords: [[22.668, 120.295], [22.6585, 120.2945], [22.648, 120.295]] },
+    ];
+
+    const LIVE_ONLY = SEGMENTS.filter((s) => s.id !== 'nt17_future');
+    const INCIDENTS = [
+      { label: '翠華路－高雄支線／左營端封閉 (+103s)', lat: 22.6848, lon: 120.2945 },
+      { label: '大中快速道路／左營端 (+126s)', lat: 22.6872, lon: 120.3035 },
+      { label: '左營端／文自路－自由三路 (+220s)', lat: 22.6865, lon: 120.3088 },
+    ];
+
+    const SHIFT_ARROWS = [
+      { id: 'shift1', from: [22.712, 120.295], to: [22.711, 120.279], label: '北段分流' },
+      { id: 'shift2', from: [22.692, 120.294], to: [22.691, 120.283], label: '30%–50% 轉移' },
+      { id: 'shift3', from: [22.674, 120.291], to: [22.673, 120.285], label: '紓解蓮池潭段' },
+    ];
+
+    const BOUNDS = { minLat: 22.645, maxLat: 22.746, minLng: 120.256, maxLng: 120.316 };
+    const SVG_W = 720, SVG_H = 470;
+    function proj(lat, lon) {
+      return [
+        Number((((lon - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * (SVG_W - 60) + 30).toFixed(1)),
+        Number((((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * (SVG_H - 46) + 23).toFixed(1)),
+      ];
+    }
+
+    function segColor(t) {
+      if (t === 'good') return 'var(--success)';
+      if (t === 'danger') return 'var(--error)';
+      if (t === 'future') return 'var(--chart-1)';
+      return 'var(--warning)';
+    }
+
+    let selectedId = 'cuihua_m';
+    let zoomLevel = 1;
+
+    function renderGis() {
+      const vp = document.getElementById('gisViewport');
+      const showNew17 = document.getElementById('layerNew17').checked;
+      const showCuihua = document.getElementById('layerCuihua').checked;
+      const showShift = document.getElementById('layerShift').checked;
+      const showInc = document.getElementById('layerIncidents').checked;
+
+      const cx = SVG_W / 2, cy = SVG_H / 2;
+      vp.setAttribute('transform', `translate(${cx}, ${cy}) scale(${zoomLevel}) translate(${-cx}, ${-cy})`);
+
+      let html = '';
+
+      // Coastline (Taiwan Strait on West)
+      const coast = [[22.746, 120.256], [22.746, 120.264], [22.725, 120.265], [22.705, 120.268], [22.688, 120.273], [22.672, 120.274], [22.645, 120.266], [22.645, 120.256]];
+      html += `<polygon points="${coast.map(([a, b]) => proj(a, b).join(',')).join(' ')}" fill="var(--chart-1)" fill-opacity="0.12" />`;
+      const [sx, sy] = proj(22.710, 120.260);
+      html += `<text x="${sx}" y="${sy}" font-size="12" fill="var(--chart-1)" opacity="0.7" text-anchor="middle">台灣海峽</text>`;
+
+      // Lotus Pond (蓮池潭)
+      const [lx, ly] = proj(22.683, 120.2965);
+      html += `<ellipse cx="${lx + 16}" cy="${ly}" rx="14" ry="24" fill="var(--chart-1)" fill-opacity="0.2" stroke="var(--chart-1)" stroke-width="1" opacity="0.7" />`;
+      html += `<text x="${lx + 16}" y="${ly + 4}" font-size="11" fill="var(--chart-1)" text-anchor="middle">蓮池潭</text>`;
+
+      // Express 10 (大中快速道路)
+      const g10 = [[22.685, 120.293], [22.687, 120.314]];
+      html += `<polyline points="${g10.map(([a, b]) => proj(a, b).join(',')).join(' ')}" fill="none" stroke="var(--muted-foreground)" stroke-width="3.5" opacity="0.35" />`;
+      const [g10x, g10y] = proj(22.689, 120.308);
+      html += `<text x="${g10x}" y="${g10y}" font-size="11" fill="var(--muted-foreground)" text-anchor="middle">國道10號 / 大中快</text>`;
+
+      // Landmark context labels
+      const labels = [
+        { text: '橋頭 / 高大特區', lat: 22.738, lon: 120.285 },
+        { text: '台積電楠梓園區', lat: 22.708, lon: 120.307 },
+        { text: '左營海軍基地', lat: 22.690, lon: 120.277 },
+        { text: '左營高鐵站', lat: 22.687, lon: 120.306 },
+        { text: '鼓山美術館生活圈', lat: 22.654, lon: 120.299 },
+      ];
+      for (const l of labels) {
+        const [x, y] = proj(l.lat, l.lon);
+        html += `<text x="${x}" y="${y}" font-size="12" fill="var(--muted-foreground)" opacity="0.65" text-anchor="middle">${l.text}</text>`;
+      }
+
+      // Draw segments
+      for (const seg of SEGMENTS) {
+        const isNew17 = seg.corridor === '新台17線';
+        if (isNew17 && !showNew17) continue;
+        if (!isNew17 && !showCuihua) continue;
+
+        const pts = seg.coords.map(([a, b]) => proj(a, b).join(',')).join(' ');
+        const isSel = seg.id === selectedId;
+        const color = segColor(seg.tone);
+        const dash = seg.tone === 'future' ? '8 5' : 'none';
+        html += `<polyline class="gis-road" data-seg="${seg.id}" points="${pts}" fill="none" stroke="${color}" stroke-width="${isSel ? 7.5 : 5}" stroke-dasharray="${dash}" stroke-linecap="round" stroke-linejoin="round" opacity="${isSel ? 1 : 0.85}" />`;
+
+        const [mx, my] = proj(seg.lat, seg.lon);
+        const tag = seg.tone === 'future' ? '南段施工75%' : `${seg.speed} km/h`;
+        html += `
+          <g class="gis-node" data-seg="${seg.id}">
+            <circle cx="${mx}" cy="${my}" r="${isSel ? 8.5 : 6}" fill="${color}" stroke="var(--card)" stroke-width="2" />
+            <rect x="${mx + (isNew17 ? -94 : 9)}" y="${my - 10}" width="84" height="19" rx="5" fill="var(--card)" stroke="var(--border)" stroke-width="1" opacity="0.93" />
+            <text x="${mx + (isNew17 ? -52 : 51)}" y="${my + 3}" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground)">${tag}</text>
+          </g>
+        `;
+      }
+
+      // Traffic Shift Arrows (Cuihua -> New Tai-17)
+      if (showShift) {
+        for (const a of SHIFT_ARROWS) {
+          const [x1, y1] = proj(a.from[0], a.from[1]);
+          const [x2, y2] = proj(a.to[0], a.to[1]);
+          html += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--chart-1)" stroke-width="2.5" stroke-dasharray="4 3" marker-end="url(#shiftArrow)" />`;
+          html += `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 5}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--chart-1)">${a.label}</text>`;
+        }
+      }
+
+      // Live Incidents
+      if (showInc) {
+        for (const inc of INCIDENTS) {
+          const [x, y] = proj(inc.lat, inc.lon);
+          html += `<g><polygon points="${x},${y - 8} ${x + 7},${y + 6} ${x - 7},${y + 6}" fill="var(--error)" stroke="var(--card)" stroke-width="1.5" /><title>${inc.label}</title></g>`;
+        }
+      }
+
+      vp.innerHTML = html;
+      vp.querySelectorAll('[data-seg]').forEach((el) => {
+        el.addEventListener('click', () => {
+          selectedId = el.getAttribute('data-seg');
+          renderGis();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderInspector() {
+      const s = SEGMENTS.find((x) => x.id === selectedId) || SEGMENTS[0];
+      const drop = s.freeSpeed - s.speed;
+      const dropPct = ((drop / s.freeSpeed) * 100).toFixed(1);
+      const delaySec = s.travelSec - s.freeSec;
+
+      document.getElementById('inspector').innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)]">${s.corridor} · ${s.status}</span>
+          <span class="text-xs font-mono text-[var(--muted-foreground)]">${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</span>
+        </div>
+        <h3 class="text-base font-semibold leading-snug">${s.name}</h3>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">${s.tone === 'future' ? '預期通車車速' : '即時實測車速'}</div>
+            <div class="text-xl font-bold tabular-nums">${s.speed} <span class="text-xs font-normal text-[var(--muted-foreground)]">km/h</span></div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">自由流基準</div>
+            <div class="text-xl font-bold tabular-nums">${s.freeSpeed} <span class="text-xs font-normal text-[var(--muted-foreground)]">km/h</span></div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">車速折損</div>
+            <div class="text-base font-bold tabular-nums">${drop > 0 ? `-${drop} km/h (-${dropPct}%)` : '0%（自由流）'}</div>
+          </div>
+          <div class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs text-[var(--muted-foreground)]">路段旅行延遲</div>
+            <div class="text-base font-bold tabular-nums">${delaySec > 0 ? `+${delaySec} 秒` : '0 秒'}</div>
+          </div>
+        </div>
+        <p class="text-xs leading-relaxed text-[var(--muted-foreground)]">${s.note}</p>
+      `;
+
+      const q = document.getElementById('quickBtns');
+      q.innerHTML = SEGMENTS.map((item) => `<button type="button" data-q="${item.id}" class="px-2 py-1 rounded-md text-xs border ${item.id === selectedId ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)]'} cursor-pointer">${item.name.split('（')[0]}</button>`).join('');
+      q.querySelectorAll('[data-q]').forEach((b) => {
+        b.addEventListener('click', () => {
+          selectedId = b.getAttribute('data-q');
+          renderGis();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderLiveSpeedChart() {
+      const el = document.getElementById('liveSpeedChart');
+      el.innerHTML = LIVE_ONLY.map((s) => {
+        const dropPct = Math.round(((s.freeSpeed - s.speed) / s.freeSpeed) * 100);
+        return `
+          <div class="space-y-1 bar-hover" data-pick="${s.id}">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium truncate pr-2">${s.name}</span>
+              <span class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">${s.speed} / ${s.freeSpeed} km/h ${dropPct > 0 ? `(-${dropPct}%)` : '(自由流)'}</span>
+            </div>
+            <div class="relative h-4 rounded bg-[var(--background)] border border-[var(--border)] overflow-hidden">
+              <div class="absolute inset-y-0 left-0 bg-[var(--muted-foreground)]/20" style="width:${Math.round((s.freeSpeed / 50) * 100)}%"></div>
+              <div class="absolute inset-y-0 left-0 rounded-r" style="width:${Math.round((s.speed / 50) * 100)}%; background:${segColor(s.tone)}"></div>
+            </div>
+          </div>`;
+      }).join('');
+      el.querySelectorAll('[data-pick]').forEach((r) => {
+        r.addEventListener('click', () => {
+          selectedId = r.getAttribute('data-pick');
+          renderGis();
+          renderInspector();
+        });
+      });
+    }
+
+    let baMode = 'time'; // time | speed | cap
+    function renderBeforeAfter() {
+      const container = document.getElementById('beforeAfterChart');
+      const note = document.getElementById('beforeAfterNote');
+
+      let items = [], maxVal = 50, unit = '';
+      if (baMode === 'time') {
+        maxVal = 45; unit = '分鐘';
+        items = [
+          { label: '橋頭→左營/鼓山（現況繞行）', val: 35, color: 'var(--error)' },
+          { label: '橋頭→左營/鼓山（新台17全通）', val: 20, color: 'var(--success)' },
+          { label: '翠華路全線早尖峰（通車前）', val: 36, color: 'var(--warning)' },
+          { label: '翠華路全線早尖峰（分流後預估）', val: 25, color: 'var(--chart-1)' },
+        ];
+        note.innerHTML = '<strong>旅行時間結論：</strong>依據高市交通局評估，新台 17 線全線通車後橋頭至左營／南門圓環車程縮短 <strong>2.6 公里 (-26%)、節省約 15 分鐘 (-30%)</strong>；翠華路同步因分流減少停等延滯。';
+      } else if (baMode === 'speed') {
+        maxVal = 50; unit = 'km/h';
+        items = [
+          { label: '翠華路中段早尖峰（現況實測）', val: 22, color: 'var(--error)' },
+          { label: '翠華路中段早尖峰（全通分流後預估）', val: 33, color: 'var(--success)' },
+          { label: '新台17線北段（現況實測）', val: 42, color: 'var(--chart-1)' },
+          { label: '新台17線全線（通車後預估）', val: 43, color: 'var(--success)' },
+        ];
+        note.innerHTML = '<strong>平均車速結論：</strong>TomTom 實測新台 17 線北段達 42 km/h 自由流，而翠華路中段僅 22 km/h；南段貫通後翠華路中段車速預期可回升約 <strong>+10–14 km/h</strong>。';
+      } else {
+        maxVal = 1.15; unit = 'V/C';
+        items = [
+          { label: '翠華路早尖峰容量負荷（通車前 E–F級）', val: 0.98, color: 'var(--error)' },
+          { label: '翠華路拓寬+分流後負荷（A–D級）', val: 0.68, color: 'var(--success)' },
+          { label: '新台17線承接分流後負荷（B–C級）', val: 0.58, color: 'var(--chart-1)' },
+        ];
+        note.innerHTML = '<strong>車流容量結論：</strong>翠華路拓寬為雙向 8 車道並搭配新台 17 線 30–40 米雙廊帶分流後，左楠南北向總容量顯著擴增，翠華路服務水準由 <strong>E–F 級提升至 D 級以上</strong>。';
+      }
+
+      container.innerHTML = `<div class="space-y-3 py-1">${items.map((it) => `
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-xs"><span class="font-medium">${it.label}</span><span class="font-mono font-semibold tabular-nums">${it.val} ${unit}</span></div>
+          <div class="h-5 rounded-md bg-[var(--background)] border border-[var(--border)] overflow-hidden">
+            <div class="h-full rounded-r-md" style="width:${Math.round((it.val / maxVal) * 100)}%; background:${it.color}"></div>
+          </div>
+        </div>`).join('')}</div>`;
+    }
+
+    function renderTable() {
+      document.getElementById('flowsTableBody').innerHTML = LIVE_ONLY.map((s) => {
+        const drop = s.freeSpeed - s.speed;
+        const dropPct = ((drop / s.freeSpeed) * 100).toFixed(1);
+        const delay = s.travelSec - s.freeSec;
+        const delayPct = s.freeSec > 0 ? ((delay / s.freeSec) * 100).toFixed(1) : '0.0';
+        return `
+          <tr class="hover:bg-[var(--background)]/70">
+            <td class="py-2.5 px-3 text-xs font-semibold">${s.corridor}</td>
+            <td class="py-2.5 px-3 font-medium">${s.name}</td>
+            <td class="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">${s.speed} km/h</td>
+            <td class="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--muted-foreground)]">${s.freeSpeed} km/h</td>
+            <td class="py-2.5 px-3 text-right font-mono tabular-nums ${drop > 0 ? 'text-[var(--error)]' : 'text-[var(--success)]'}">${drop > 0 ? `-${drop} km/h (-${dropPct}%)` : '0%'}</td>
+            <td class="py-2.5 px-3 text-right font-mono tabular-nums">${s.travelSec} 秒</td>
+            <td class="py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${delay > 0 ? 'text-[var(--error)]' : 'text-[var(--success)]'}">${delay > 0 ? `+${delay}秒 (+${delayPct}%)` : '0秒'}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    // Export Modal
+    const exportModal = document.getElementById('exportModal');
+    const exportModalTitle = document.getElementById('exportModalTitle');
+    const exportModalHint = document.getElementById('exportModalHint');
+    const exportModalText = document.getElementById('exportModalText');
+    const copyStatus = document.getElementById('copyStatus');
+    const triggerPrintBtn = document.getElementById('triggerPrintBtn');
+
+    function openExportModal({ title, hint, content, showPrint }) {
+      exportModalTitle.textContent = title;
+      exportModalHint.textContent = hint;
+      exportModalText.value = content;
+      copyStatus.textContent = '';
+      triggerPrintBtn.classList.toggle('hidden', !showPrint);
+      exportModal.classList.remove('hidden');
+    }
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const rows = [
+        ['廊帶', '監測路段', '即時車速(km/h)', '自由流車速(km/h)', '路段旅行時間(秒)', '自由流旅行時間(秒)', '延遲(秒)', '狀態'],
+        ...LIVE_ONLY.map((s) => [s.corridor, s.name, s.speed, s.freeSpeed, s.travelSec, s.freeSec, s.travelSec - s.freeSec, s.status]),
+      ];
+      const csv = rows.map((r) => r.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(',')).join('\n');
+      try {
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'kaohsiung_new_tai17_cuihua_analysis.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {}
+      openExportModal({
+        title: '匯出 CSV 報表（可直接貼入 Excel / Google Sheets）',
+        hint: '若預覽沙盒限制檔案下載，請點「一鍵複製內容」貼上存成 .csv 或直接貼入試算表。',
+        content: csv,
+        showPrint: false,
+      });
+    });
+
+    document.getElementById('exportPdfBtn').addEventListener('click', () => {
+      const tbl = LIVE_ONLY.map((s) => `| ${s.corridor} | ${s.name} | ${s.speed}/${s.freeSpeed} km/h | ${s.travelSec}秒 | +${s.travelSec - s.freeSec}秒 |`).join('\n');
+      const md = `# 高雄新台17線通車對翠華路早尖峰交通影響分析\n\n## 一、核心結論\n- **工程現況 (2026年底)**：北段已於 2022/6 通車；南段進度約 75%（預計 2 年內全線貫通）。\n- **車流轉移**：全線通車後預計轉移翠華路 30%–50% 車流。\n- **旅行時間**：橋頭至左營距離縮短 2.6 km (-26%)、節省約 15 分鐘 (-30%)。\n- **道路容量**：翠華路拓寬為雙向 8 車道＋新台17線分流，服務水準由 E–F 級提升至 A–D 級。\n\n## 二、TomTom MCP 即時實測 (2026-12-25)\n| 廊帶 | 監測路段 | 即時/自由流速 | 路段旅行時間 | 延遲 |\n|---|---|---:|---:|---:|\n${tbl}`;
+      openExportModal({
+        title: '列印 / 轉存 PDF 與完整報告匯出',
+        hint: '可一鍵複製下方完整 Markdown 報告貼至 Word / Google Docs 匯出 PDF，或嘗試呼叫瀏覽器列印。',
+        content: md,
+        showPrint: true,
+      });
+    });
+
+    triggerPrintBtn.addEventListener('click', () => {
+      exportModal.classList.add('hidden');
+      setTimeout(() => { try { window.print(); } catch {} }, 100);
+    });
+
+    document.getElementById('copyExportBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(exportModalText.value);
+        copyStatus.textContent = '✓ 已複製到剪貼簿！';
+      } catch {
+        exportModalText.select();
+        document.execCommand('copy');
+        copyStatus.textContent = '✓ 已複製到剪貼簿！';
+      }
+    });
+
+    ['closeExportModal', 'closeExportBtn2'].forEach((id) => document.getElementById(id).addEventListener('click', () => exportModal.classList.add('hidden')));
+    ['layerNew17', 'layerCuihua', 'layerShift', 'layerIncidents'].forEach((id) => document.getElementById(id).addEventListener('change', renderGis));
+    document.getElementById('zoomInBtn').addEventListener('click', () => { zoomLevel = Math.min(2.2, Number((zoomLevel + 0.25).toFixed(2))); renderGis(); });
+    document.getElementById('zoomOutBtn').addEventListener('click', () => { zoomLevel = Math.max(0.8, Number((zoomLevel - 0.25).toFixed(2))); renderGis(); });
+    document.getElementById('zoomResetBtn').addEventListener('click', () => { zoomLevel = 1; renderGis(); });
+
+    const baBtns = { time: document.getElementById('baTimeBtn'), speed: document.getElementById('baSpeedBtn'), cap: document.getElementById('baCapBtn') };
+    Object.entries(baBtns).forEach(([key, btn]) => {
+      btn.addEventListener('click', () => {
+        baMode = key;
+        Object.entries(baBtns).forEach(([k, b]) => {
+          b.className = k === key
+            ? 'px-2.5 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer'
+            : 'px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] cursor-pointer';
+        });
+        renderBeforeAfter();
+      });
+    });
+
+    renderGis();
+    renderInspector();
+    renderLiveSpeedChart();
+    renderBeforeAfter();
+    renderTable();
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" crossorigin=""></script>
+  <script src="/samples/pdf-export.js"></script>
+</body>
+</html>

@@ -254,6 +254,7 @@ function renderMap(mapData) {
   leafletMap = window.L.map('trafficMap', {
     zoomControl: true,
     scrollWheelZoom: true,
+    preferCanvas: true,
   }).setView(defaultCenter, defaultZoom);
 
   window.L.tileLayer('/api/tiles/map/{z}/{x}/{y}', {
@@ -847,8 +848,100 @@ els.copyMarkdownBtn.addEventListener('click', async () => {
   }
 });
 
-els.printReportBtn.addEventListener('click', () => {
-  window.print();
+els.printReportBtn.addEventListener('click', async () => {
+  const labelSpan = els.printReportBtn.querySelector('span');
+  if (typeof window.html2canvas === 'undefined' || !window.jspdf?.jsPDF) {
+    window.print();
+    return;
+  }
+
+  const targetEl = document.querySelector('.report-container');
+  if (!targetEl) return;
+
+  const originalText = labelSpan.textContent;
+  els.printReportBtn.disabled = true;
+  labelSpan.textContent = '生成 PDF 中...';
+
+  // Temporarily hide interactive-only chrome during capture
+  const hideEls = [els.reportTracePanel, els.resetMapBtn].filter(Boolean);
+  const prevDisplays = hideEls.map((el) => el.style.display);
+  hideEls.forEach((el) => {
+    el.style.display = 'none';
+  });
+
+  try {
+    // Allow map & layout to settle before rasterizing
+    leafletMap?.invalidateSize();
+    await new Promise((r) => setTimeout(r, 180));
+
+    const canvas = await window.html2canvas(targetEl, {
+      scale: 2,
+      useCORS: true,
+      allowTaint: false,
+      backgroundColor: '#f9f8f6',
+      logging: false,
+      windowWidth: Math.max(targetEl.scrollWidth, 1080),
+    });
+
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
+
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const margin = 10;
+    const contentW = pageW - margin * 2;
+    const contentH = pageH - margin * 2;
+
+    const imgW = canvas.width;
+    const imgH = canvas.height;
+    const pxPerMm = imgW / contentW;
+    const sliceHeightPx = Math.floor(contentH * pxPerMm);
+
+    let offsetY = 0;
+    let pageIndex = 0;
+
+    while (offsetY < imgH) {
+      const currentSliceH = Math.min(sliceHeightPx, imgH - offsetY);
+      const pageCanvas = document.createElement('canvas');
+      pageCanvas.width = imgW;
+      pageCanvas.height = currentSliceH;
+
+      const ctx = pageCanvas.getContext('2d');
+      ctx.fillStyle = '#f9f8f6';
+      ctx.fillRect(0, 0, imgW, currentSliceH);
+      ctx.drawImage(canvas, 0, offsetY, imgW, currentSliceH, 0, 0, imgW, currentSliceH);
+
+      const imgData = pageCanvas.toDataURL('image/jpeg', 0.94);
+      const renderedH = currentSliceH / pxPerMm;
+
+      if (pageIndex > 0) {
+        pdf.addPage();
+      }
+      pdf.addImage(imgData, 'JPEG', margin, margin, contentW, renderedH, undefined, 'FAST');
+
+      offsetY += currentSliceH;
+      pageIndex++;
+    }
+
+    const safeTitle = (currentReport?.visualization?.title || `tomtom-report-${reportId || 'export'}`)
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .slice(0, 60);
+    pdf.save(`${safeTitle}.pdf`);
+  } catch (err) {
+    console.error('[PDF Export] Failed, falling back to print:', err);
+    window.print();
+  } finally {
+    hideEls.forEach((el, i) => {
+      el.style.display = prevDisplays[i];
+    });
+    els.printReportBtn.disabled = false;
+    labelSpan.textContent = originalText;
+  }
 });
 
 init();

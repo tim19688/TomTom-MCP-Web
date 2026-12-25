@@ -48,8 +48,8 @@
           <button type="button" id="copyMarkdownBtn" class="icon-text-btn hidden" title="複製完整 Markdown 分析報告">
             <span>複製報告</span>
           </button>
-          <button type="button" id="printReportBtn" class="icon-text-btn hidden" title="列印或另存為 PDF">
-            <span>列印 / PDF</span>
+          <button type="button" id="printReportBtn" class="icon-text-btn hidden" title="將完整報告（含地圖、圖表與表格）匯出為 PDF 下載">
+            <span>下載 PDF</span>
           </button>
         </div>
       </div>
@@ -129,6 +129,8 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" crossorigin=""></script>
   <script type="module" src="/report.js"></script>
 </body>
 </html>
