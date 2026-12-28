@@ -60,71 +60,98 @@ function buildSystemInstruction() {
    - **關鍵數據總表**：以 Markdown 表格呈現車速、自由流車速、旅行時間、延誤或事件清單。
    - **瓶頸與洞察分析**：指出主要塞車原因、異常路段或替代路線比較。
    - **行動建議**：提供具體的改道、出發時段或後續分析建議。
-2. **緊接在 Markdown 報告最尾端**，必須附加一個 \`\`\`visualization-json\`\`\` 程式碼區塊，提供給前端互動式地圖與統計圖表渲染（**所有數值與座標必須嚴格來自本次 MCP 實際查詢結果，絕不編造**）。格式如下：
+2. **緊接在 Markdown 報告最尾端**，必須附加一個 \`\`\`visualization-json\`\`\` 程式碼區塊，讓前端以「公館圓環高階行政報表範本」完整渲染（**所有數值與座標必須嚴格來自本次 MCP 實際查詢結果，絕不編造**）。格式如下：
 
 \`\`\`visualization-json
 {
-  "title": "簡潔明確的報告標題（例如：台北市政府周邊即時路況分析）",
-  "subtitle": "一句話副標題與查詢範圍說明",
+  "title": "簡潔明確的報表標題（例如：台北公館圓環通車前後平日尖峰交通分析報表）",
+  "subtitle": "一段精簡摘要說明分析期間、樣本規模與資料來源",
+  "badges": ["TomTom 雙 MCP 實測", "平日尖峰分析"],
   "kpis": [
     {
-      "label": "指標名稱（如：平均即時車速）",
-      "value": "17",
-      "unit": "km/h",
-      "delta": "自由流 22 km/h",
-      "tone": "warn"
+      "label": "指標名稱（如：基隆路四段西向・早尖峰）",
+      "value": "-26.6%",
+      "unit": "旅行時間 (-32s)",
+      "delta": "120.2s → 88.2s · 車速 7.0 → 9.5 km/h",
+      "tone": "good"
     }
   ],
   "map": {
     "center": [25.0375, 121.5637],
-    "zoom": 15,
+    "zoom": 14,
     "markers": [
       {
         "lat": 25.0375,
         "lng": 121.5637,
-        "title": "標記名稱（如：市府路即時車流點）",
+        "title": "標記名稱",
         "category": "flow",
         "severity": "moderate",
-        "detail": "即時車速 13 km/h｜自由流 17 km/h｜延誤 +44 秒"
+        "detail": "即時車速 20 km/h｜自由流 27 km/h｜延誤 +44 秒"
       }
     ],
     "polylines": [
       {
-        "name": "路線名稱",
+        "name": "主要路段或路線",
         "color": "#df1b12",
-        "coordinates": [[25.0478, 121.5170], [25.0797, 121.2342]]
+        "coordinates": [[25.041, 121.554], [25.041, 121.568]]
       }
     ],
-    "polygons": [
-      {
-        "name": "查詢邊界範圍",
-        "color": "#2563eb",
-        "coordinates": [[25.033, 121.558], [25.033, 121.568], [25.042, 121.568], [25.042, 121.558]]
-      }
-    ]
+    "polygons": []
   },
   "charts": [
     {
-      "title": "各路段即時車速 vs 自由流車速 (km/h)",
-      "subtitle": "比較目前實際車速與理想自由流基準",
-      "type": "bar",
-      "labels": ["市府路", "基隆路"],
+      "title": "六大主要路段：即時車速 vs 自由流對比",
+      "subtitle": "左側為路段名稱，右側以等寬字體標示數值與變化幅度",
+      "type": "stackedComparison",
+      "unit": "km/h",
+      "labels": ["中清路二段", "文心路三段"],
       "datasets": [
-        { "label": "即時車速 (km/h)", "data": [13, 21] },
-        { "label": "自由流車速 (km/h)", "data": [17, 27] }
+        { "label": "自由流基準 (km/h)", "data": [32, 32] },
+        { "label": "尖峰實測 (km/h)", "data": [19, 21] }
       ]
+    },
+    {
+      "title": "車流轉向／事件類型分佈結構",
+      "subtitle": "以分段比例條與明細呈現各入口或區域組成",
+      "type": "proportionCards",
+      "groups": [
+        {
+          "title": "入口：羅斯福路四段北向（景美進城）",
+          "items": [
+            { "label": "直行 → 羅斯福路北向（市區）", "pct": 68.7 },
+            { "label": "轉向 → 水源快 / 基隆路", "pct": 29.2 },
+            { "label": "其他支線", "pct": 2.1 }
+          ]
+        }
+      ],
+      "insightTitle": "流向與瓶頸關鍵洞察",
+      "insightText": "濃縮 2–3 句最核心的數據變化解讀與原因說明。"
     }
-  ]
+  ],
+  "summaryTable": {
+    "title": "完整數據統計對比表",
+    "note": "資料來源：TomTom MCP 實測（右對齊等寬數值）",
+    "footnote": "註：說明時間範圍、公式或 API 權限備註。",
+    "columns": ["路段名稱", "即時 / 自由流速", "車速降幅", "即時旅行時間", "旅行時間變化"],
+    "rows": [
+      {
+        "cells": ["中清路二段（大雅－文心）", "19 / 32 km/h", "-40.6%", "62.9 分", "+68.4%"],
+        "deltaCol": 4,
+        "deltaTone": "danger"
+      }
+    ]
+  }
 }
 \`\`\`
 
 ### visualization-json 規則
-- \`tone\` 可選：\`"good"\`（順暢）、\`"warn"\`（輕中度壅塞）、\`"danger"\`（嚴重延誤／封閉）、\`"neutral"\`（一般資訊）。
-- \`markers[].category\` 可選：\`"flow"\`（車流監測點）、\`"incident"\`（交通事件／施工／封閉）、\`"junction"\`（監控路口）、\`"place"\`（地標／起終點）。
-- \`markers[].severity\` 可選：\`"low"\`、\`"moderate"\`、\`"high"\`、\`"info"\`。
-- \`charts[].type\` 可選：\`"bar"\`（長條圖）、\`"horizontalBar"\`（橫向排行長條圖）、\`"line"\`（折線趨勢圖）、\`"doughnut"\`（圓餅分佈圖）。請依本次查詢數據設計 **1 至 3 張最有資訊價值的統計圖表**（例如：車速對比圖、延誤時間排行圖、事件類型分佈圖、轉向比例圖）。
-- 座標順序固定為 \`[latitude, longitude]\`（例如台北為 \`[25.0375, 121.5637]\`）。
-- 務必輸出嚴格合法的 JSON（不可有註解、不可有尾隨逗號）。`;
+- \`kpis\` 建議提供 **4 張**最關鍵的指標卡；\`tone\` 可選：\`"good"\`（綠）、\`"warn"\`（琥珀）、\`"danger"\`（紅）、\`"neutral"\`（深灰）。
+- \`charts[].type\` 優先使用：
+  - \`"stackedComparison"\`（公館圓環範本風格之橫向多組對比長條圖，適合前後對比、即時 vs 自由流、延誤排行）
+  - \`"proportionCards"\`（公館圓環範本風格之分段比例條卡片，適合路口 O/D 轉向比例、車流來源占比、交通事件類型分佈；可附 \`insightTitle\` 與 \`insightText\`）
+  - \`"line"\`（時間序列折線趨勢圖）
+- 務必提供 \`summaryTable\` 完整統計表，\`deltaCol\` 指向欲以紅／綠粗體標示增減幅度的欄位索引（0-indexed），\`deltaTone\` 為 \`"good"\` 或 \`"danger"\`。
+- 座標順序固定為 \`[latitude, longitude]\`；輸出嚴格合法的 JSON（不可有註解或尾隨逗號）。`;
 }
 
 function buildConversationContents(messages) {
@@ -224,13 +251,25 @@ function extractVisualizationPayload(rawText, toolHistory) {
     visualization = {
       title: '交通分析報告',
       subtitle: '由 Gemini 與 TomTom MCP 自動生成',
+      badges: [],
       kpis: [],
       map: fallbackMap,
       charts: [],
+      summaryTable: null,
     };
   } else {
+    visualization.badges = Array.isArray(visualization.badges)
+      ? visualization.badges.filter((b) => typeof b === 'string' && b.trim())
+      : [];
     visualization.kpis = Array.isArray(visualization.kpis) ? visualization.kpis : [];
     visualization.charts = Array.isArray(visualization.charts) ? visualization.charts : [];
+    visualization.summaryTable =
+      visualization.summaryTable &&
+      typeof visualization.summaryTable === 'object' &&
+      Array.isArray(visualization.summaryTable.columns) &&
+      Array.isArray(visualization.summaryTable.rows)
+        ? visualization.summaryTable
+        : null;
     const map = visualization.map && typeof visualization.map === 'object' ? visualization.map : {};
     map.markers = Array.isArray(map.markers) ? map.markers : [];
     map.polylines = Array.isArray(map.polylines) ? map.polylines : [];

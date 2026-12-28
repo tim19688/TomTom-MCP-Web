@@ -10,6 +10,7 @@ const els = {
   printReportBtn: document.getElementById('printReportBtn'),
   reportStatusPill: document.getElementById('reportStatusPill'),
   reportMetaText: document.getElementById('reportMetaText'),
+  reportBadges: document.getElementById('reportBadges'),
   reportTitle: document.getElementById('reportTitle'),
   reportSubtitle: document.getElementById('reportSubtitle'),
   reportQueryText: document.getElementById('reportQueryText'),
@@ -26,6 +27,7 @@ const els = {
   trafficMap: document.getElementById('trafficMap'),
   chartsSection: document.getElementById('chartsSection'),
   chartsGrid: document.getElementById('chartsGrid'),
+  summaryTableSection: document.getElementById('summaryTableSection'),
   narrativeSection: document.getElementById('narrativeSection'),
   narrativeContent: document.getElementById('narrativeContent'),
 };
@@ -46,6 +48,15 @@ const CHART_PALETTE = [
   '#4f46e5',
   '#64748b',
   '#0891b2',
+];
+
+const PROPORTION_PALETTE = [
+  '#2563eb',
+  '#147a4c',
+  '#d97706',
+  '#df1b12',
+  '#64748b',
+  '#0d9488',
 ];
 
 function escapeHtml(text) {
@@ -391,22 +402,227 @@ function destroyCharts() {
   chartInstances = [];
 }
 
+function renderBadges(badges) {
+  if (!els.reportBadges) return;
+  if (!Array.isArray(badges) || badges.length === 0) {
+    els.reportBadges.classList.add('hidden');
+    els.reportBadges.innerHTML = '';
+    return;
+  }
+  els.reportBadges.classList.remove('hidden');
+  els.reportBadges.innerHTML = badges
+    .slice(0, 6)
+    .map((b) => `<span class="report-badge-pill">${escapeHtml(b)}</span>`)
+    .join('');
+}
+
+function pickComparisonBarColors(datasets) {
+  const count = datasets.length;
+  if (count === 1) return ['#df1b12'];
+  if (count === 2) {
+    const secondLabel = String(datasets[1]?.label || '');
+    const isPositiveSecond = /改善|通車後|穩定|優化|暢通/.test(secondLabel);
+    return ['#64748b', isPositiveSecond ? '#147a4c' : '#df1b12'];
+  }
+  return ['#df1b12', '#d97706', '#147a4c', '#2563eb', '#64748b', '#0d9488'];
+}
+
+function formatNumericVal(v) {
+  const num = Number(v);
+  if (!Number.isFinite(num)) return String(v ?? '—');
+  return Number.isInteger(num) ? String(num) : num.toFixed(1);
+}
+
+function renderStackedComparisonCard(chartSpec, idx) {
+  const labels = Array.isArray(chartSpec.labels) ? chartSpec.labels : [];
+  const datasets = Array.isArray(chartSpec.datasets) ? chartSpec.datasets : [];
+  if (labels.length === 0 || datasets.length === 0) return null;
+
+  const unit = chartSpec.unit ? ` ${chartSpec.unit}` : '';
+  const colors = pickComparisonBarColors(datasets);
+
+  // Compute global max across all datasets for proportional bar scaling
+  let maxVal = 0;
+  for (const ds of datasets) {
+    for (const v of ds.data || []) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > maxVal) maxVal = n;
+    }
+  }
+  if (maxVal <= 0) maxVal = 1;
+
+  const rowsHtml = labels
+    .map((label, rowIdx) => {
+      const vals = datasets.map((ds) => Number(ds.data?.[rowIdx]));
+      const readout =
+        vals.length >= 2
+          ? `${vals.map(formatNumericVal).join(' → ')}${unit}`
+          : `${formatNumericVal(vals[0])}${unit}`;
+
+      const barsHtml = datasets
+        .map((ds, dsIdx) => {
+          const val = Number(ds.data?.[rowIdx]);
+          const pct = Number.isFinite(val) && val > 0 ? Math.max(2, (val / maxVal) * 100) : 0;
+          const color = colors[dsIdx % colors.length];
+          return `
+            <div class="exec-bar-track" title="${escapeHtml(`${ds.label || ''}: ${formatNumericVal(val)}${unit}`)}">
+              <div class="exec-bar-fill" style="width:${pct.toFixed(1)}%;background:${color};"></div>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="exec-bar-row">
+          <div class="exec-bar-head">
+            <span class="exec-bar-label">${escapeHtml(label)}</span>
+            <span class="exec-bar-values">${escapeHtml(readout)}</span>
+          </div>
+          <div class="exec-bar-stack">${barsHtml}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const legendHtml =
+    datasets.length > 1
+      ? `<div class="exec-legend">
+          ${datasets
+            .map(
+              (ds, dsIdx) => `
+              <span class="exec-legend-item">
+                <i class="exec-legend-swatch" style="background:${colors[dsIdx % colors.length]};"></i>
+                <span>${escapeHtml(ds.label || `系列 ${dsIdx + 1}`)}</span>
+              </span>
+            `
+            )
+            .join('')}
+        </div>`
+      : '';
+
+  const card = document.createElement('div');
+  card.className = 'chart-card';
+  card.innerHTML = `
+    <div class="chart-card-head">
+      <h3>${escapeHtml(chartSpec.title || `數據對比圖表 ${idx + 1}`)}</h3>
+      ${chartSpec.subtitle ? `<p>${escapeHtml(chartSpec.subtitle)}</p>` : ''}
+    </div>
+    <div class="exec-bar-list">${rowsHtml}</div>
+    ${legendHtml}
+  `;
+  return card;
+}
+
+function renderProportionCards(chartSpec, idx) {
+  const groups = Array.isArray(chartSpec.groups) ? chartSpec.groups : [];
+  if (groups.length === 0) return null;
+
+  const groupsHtml = groups
+    .map((group) => {
+      const items = Array.isArray(group.items) ? group.items : [];
+      const total = items.reduce((acc, it) => acc + (Number(it.pct) > 0 ? Number(it.pct) : 0), 0) || 100;
+
+      const segsHtml = items
+        .map((it, i) => {
+          const pct = Math.max(0, Number(it.pct) || 0);
+          const widthPct = (pct / total) * 100;
+          const color = PROPORTION_PALETTE[i % PROPORTION_PALETTE.length];
+          return `<div class="proportion-seg" style="width:${widthPct.toFixed(2)}%;background:${color};" title="${escapeHtml(`${it.label || ''}: ${pct.toFixed(1)}%`)}"></div>`;
+        })
+        .join('');
+
+      const listHtml = items
+        .map((it, i) => {
+          const pct = Number(it.pct);
+          const pctText = Number.isFinite(pct) ? `${pct.toFixed(1)}%` : String(it.pct ?? '—');
+          const color = PROPORTION_PALETTE[i % PROPORTION_PALETTE.length];
+          return `
+            <div class="proportion-row">
+              <span class="proportion-row-left">
+                <i class="proportion-dot" style="background:${color};"></i>
+                <span>${escapeHtml(it.label || '')}</span>
+              </span>
+              <span class="proportion-pct">${escapeHtml(pctText)}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="proportion-card">
+          <div class="proportion-card-title">${escapeHtml(group.title || '結構分佈')}</div>
+          <div class="proportion-pill-bar">${segsHtml}</div>
+          <div class="proportion-list">${listHtml}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const insightHtml =
+    chartSpec.insightTitle || chartSpec.insightText
+      ? `<div class="insight-callout">
+          ${chartSpec.insightTitle ? `<div class="insight-callout-title">${escapeHtml(chartSpec.insightTitle)}</div>` : ''}
+          ${chartSpec.insightText ? `<div class="insight-callout-text">${escapeHtml(chartSpec.insightText)}</div>` : ''}
+        </div>`
+      : '';
+
+  const card = document.createElement('div');
+  card.className = 'chart-card chart-card-wide';
+  card.innerHTML = `
+    <div class="chart-card-head">
+      <h3>${escapeHtml(chartSpec.title || `結構比例分析 ${idx + 1}`)}</h3>
+      ${chartSpec.subtitle ? `<p>${escapeHtml(chartSpec.subtitle)}</p>` : ''}
+    </div>
+    <div class="proportion-grid ${groups.length === 1 ? 'single' : ''}">${groupsHtml}</div>
+    ${insightHtml}
+  `;
+  return card;
+}
+
 function renderCharts(charts) {
   destroyCharts();
 
-  if (!Array.isArray(charts) || charts.length === 0 || typeof window.Chart === 'undefined') {
+  if (!Array.isArray(charts) || charts.length === 0) {
     els.chartsSection.classList.add('hidden');
     return;
   }
 
-  els.chartsSection.classList.remove('hidden');
-  els.chartsGrid.className = charts.length === 1 ? 'charts-grid single' : 'charts-grid';
   els.chartsGrid.innerHTML = '';
+  let renderedCount = 0;
 
   charts.forEach((chartSpec, idx) => {
+    if (!chartSpec || typeof chartSpec !== 'object') return;
+
+    // 1. Gongguan Executive Proportion / O-D Breakdown Cards
+    if (chartSpec.type === 'proportionCards' && Array.isArray(chartSpec.groups) && chartSpec.groups.length > 0) {
+      const card = renderProportionCards(chartSpec, idx);
+      if (card) {
+        els.chartsGrid.appendChild(card);
+        renderedCount++;
+      }
+      return;
+    }
+
     const labels = Array.isArray(chartSpec.labels) ? chartSpec.labels : [];
     const datasets = Array.isArray(chartSpec.datasets) ? chartSpec.datasets : [];
     if (labels.length === 0 || datasets.length === 0) return;
+
+    // 2. Gongguan Executive Horizontal Comparison Bars (stackedComparison, bar, horizontalBar)
+    const useExecutiveBars =
+      chartSpec.type === 'stackedComparison' ||
+      ((chartSpec.type === 'bar' || chartSpec.type === 'horizontalBar') && labels.length <= 12);
+
+    if (useExecutiveBars) {
+      const card = renderStackedComparisonCard(chartSpec, idx);
+      if (card) {
+        els.chartsGrid.appendChild(card);
+        renderedCount++;
+      }
+      return;
+    }
+
+    // 3. Chart.js fallback (line, doughnut, or large series)
+    if (typeof window.Chart === 'undefined') return;
 
     const card = document.createElement('div');
     card.className = 'chart-card';
@@ -420,6 +636,7 @@ function renderCharts(charts) {
       </div>
     `;
     els.chartsGrid.appendChild(card);
+    renderedCount++;
 
     const canvas = card.querySelector('canvas');
     const isHorizontal = chartSpec.type === 'horizontalBar';
@@ -453,7 +670,7 @@ function renderCharts(charts) {
       return {
         label: ds.label || '',
         data: ds.data || [],
-        backgroundColor: `${baseColor}d9`,
+        backgroundColor: baseColor,
         borderColor: baseColor,
         borderWidth: 1,
         borderRadius: 6,
@@ -509,6 +726,64 @@ function renderCharts(charts) {
 
     chartInstances.push(instance);
   });
+
+  if (renderedCount === 0) {
+    els.chartsSection.classList.add('hidden');
+    return;
+  }
+
+  els.chartsSection.classList.remove('hidden');
+  els.chartsGrid.className = renderedCount === 1 ? 'charts-grid single' : 'charts-grid';
+}
+
+function renderSummaryTable(summaryTable) {
+  if (
+    !els.summaryTableSection ||
+    !summaryTable ||
+    !Array.isArray(summaryTable.columns) ||
+    summaryTable.columns.length === 0 ||
+    !Array.isArray(summaryTable.rows) ||
+    summaryTable.rows.length === 0
+  ) {
+    els.summaryTableSection?.classList.add('hidden');
+    return;
+  }
+
+  const headerHtml = summaryTable.columns
+    .map((col) => `<th>${escapeHtml(col)}</th>`)
+    .join('');
+
+  const bodyHtml = summaryTable.rows
+    .map((row) => {
+      const cells = Array.isArray(row?.cells) ? row.cells : Array.isArray(row) ? row : [];
+      const deltaCol = typeof row?.deltaCol === 'number' ? row.deltaCol : -1;
+      const deltaTone = row?.deltaTone === 'good' ? 'delta-good' : row?.deltaTone === 'danger' ? 'delta-danger' : '';
+
+      const tds = summaryTable.columns
+        .map((_, colIdx) => {
+          const val = cells[colIdx] ?? '—';
+          const cls = colIdx === deltaCol && deltaTone ? ` class="${deltaTone}"` : '';
+          return `<td${cls}>${escapeHtml(val)}</td>`;
+        })
+        .join('');
+      return `<tr>${tds}</tr>`;
+    })
+    .join('');
+
+  els.summaryTableSection.innerHTML = `
+    <div class="exec-table-head">
+      <h2>${escapeHtml(summaryTable.title || '完整數據統計對比表')}</h2>
+      ${summaryTable.note ? `<span class="exec-table-note">${escapeHtml(summaryTable.note)}</span>` : ''}
+    </div>
+    <div class="exec-table-scroll">
+      <table class="exec-table">
+        <thead><tr>${headerHtml}</tr></thead>
+        <tbody>${bodyHtml}</tbody>
+      </table>
+    </div>
+    ${summaryTable.footnote ? `<div class="table-footnote">${escapeHtml(summaryTable.footnote)}</div>` : ''}
+  `;
+  els.summaryTableSection.classList.remove('hidden');
 }
 
 function renderCompletedReport(report) {
@@ -516,6 +791,7 @@ function renderCompletedReport(report) {
   const viz = report.visualization || {};
 
   document.title = `${viz.title || '交通分析報告'} — TomTom Traffic AI`;
+  renderBadges(viz.badges);
   els.reportTitle.textContent = viz.title || '交通分析報告';
   els.reportSubtitle.textContent = viz.subtitle || '由 Gemini 與 TomTom 雙 MCP Server 自動分析生成';
   els.reportQueryText.textContent = report.query || '';
@@ -541,10 +817,11 @@ function renderCompletedReport(report) {
   }
   finalizeTraceBanner(toolCount);
 
-  // Render visual layers
+  // Render visual layers (Gongguan Executive Report flow)
   renderKpis(viz.kpis);
   renderMap(viz.map);
   renderCharts(viz.charts);
+  renderSummaryTable(viz.summaryTable);
 
   // Render narrative markdown
   els.narrativeContent.innerHTML = renderMarkdown(report.reportMarkdown || '');
@@ -587,9 +864,11 @@ async function runReportStreaming(id) {
   showError('');
   resetTraceUI();
   setStatusPill('即時分析中', 'running');
+  els.reportBadges?.classList.add('hidden');
   els.kpiSection.classList.add('hidden');
   els.mapSection.classList.add('hidden');
   els.chartsSection.classList.add('hidden');
+  els.summaryTableSection?.classList.add('hidden');
   els.narrativeSection.classList.add('hidden');
   els.copyMarkdownBtn.classList.add('hidden');
   els.printReportBtn.classList.add('hidden');
@@ -805,6 +1084,20 @@ els.exportCsvBtn?.addEventListener('click', () => {
     ]);
   }
   for (const chart of viz.charts || []) {
+    if (chart.type === 'proportionCards' && Array.isArray(chart.groups)) {
+      for (const group of chart.groups) {
+        for (const item of group.items || []) {
+          rows.push([
+            `比例分析:${chart.title || ''}`,
+            `${group.title || ''} - ${item.label || ''}`,
+            item.pct ?? '',
+            '%',
+            '',
+          ]);
+        }
+      }
+      continue;
+    }
     const labels = chart.labels || [];
     for (const ds of chart.datasets || []) {
       labels.forEach((lbl, idx) => {
@@ -812,10 +1105,23 @@ els.exportCsvBtn?.addEventListener('click', () => {
           `圖表:${chart.title || ''}`,
           lbl,
           ds.data?.[idx] ?? '',
-          ds.label || '',
+          ds.label || chart.unit || '',
           '',
         ]);
       });
+    }
+  }
+  if (viz.summaryTable && Array.isArray(viz.summaryTable.rows)) {
+    const cols = viz.summaryTable.columns || [];
+    for (const row of viz.summaryTable.rows) {
+      const cells = Array.isArray(row?.cells) ? row.cells : Array.isArray(row) ? row : [];
+      rows.push([
+        `統計表:${viz.summaryTable.title || ''}`,
+        cells[0] ?? '',
+        cells.slice(1).join(' | '),
+        cols.slice(1).join(' | '),
+        '',
+      ]);
     }
   }
 
