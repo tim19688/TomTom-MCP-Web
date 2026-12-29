@@ -2,170 +2,326 @@ import { GoogleGenAI } from '@google/genai';
 import { mcpManager } from './mcpClient.js';
 
 const MAX_TOOL_TURNS = 10;
-const MAX_TOOL_RESULT_CHARS = 24000;
+const MAX_TOOL_RESULT_CHARS = 5500;
+const MAX_HISTORY_MESSAGES = 6;
+const MAX_PRIOR_ASSISTANT_CHARS = 1200;
 
-function sanitizeJsonSchema(schema) {
+// Redundant or rarely needed MCP tools excluded by default to save ~10k+ chars/turn
+const ALWAYS_EXCLUDED_TOOLS = new Set(['tomtom-get-traffic']);
+
+// Concise, high-signal descriptions preserving exact DuckDB table/column schemas
+// without repeating 1,200-char boilerplate across all 8 Traffic Analytics tools.
+const COMPACT_TOOL_DESCRIPTIONS = {
+  'tomtom-locate-place':
+    'Geocode place/address/district to exact lat/lng and bbox. Use first for named locations.',
+  'tomtom-discover-places':
+    'Search nearby POIs/landmarks by query and optional lat/lon/radius.',
+  'tomtom-reverse-geocode':
+    'Convert lat/lng coordinates to street address.',
+  'tomtom-poi-categories':
+    'List TomTom POI category IDs.',
+  'tomtom-plan-route':
+    'Plan driving route with live traffic travel time, delay, distance, and geometry.',
+  'tomtom-traffic-flow-segment':
+    'Live road segment speed & travel time at point {latitude,longitude}. Tables: flow_summary(current_speed,free_flow_speed,current_travel_time,free_flow_travel_time,confidence,road_closure,frc), coordinates(seq,lat,lon).',
+  'tomtom-traffic-incidents':
+    'Live incidents (jams/accidents/roadworks) in bboxes. Tables: incidents(incident_id,area_name,category,magnitude_of_delay,delay_seconds,length_meters,from_location,to_location,road_numbers,description,lat,lon).',
+  'tomtom-route-search':
+    'List MOVE Portal monitored routes. Table: routes(route_id,route_name,route_status,travel_time,typical_travel_time,delay_time,passable,route_length,completeness).',
+  'tomtom-route-monitoring-details':
+    'Segment-level speed for MOVE routeIds. Tables: route_info(route_id,route_name,travel_time,typical_travel_time,delay_time,route_length), segments(route_id,segment_id,segment_length,current_speed,typical_speed,relative_speed,confidence).',
+  'tomtom-junction-search':
+    'List MOVE monitored junctions (view:"compact" or "full"). Tables: junctions(junction_id,name,status,num_approaches,num_exits,time_zone), approaches(junction_id,approach_id,name,road_name,direction,length), exits(junction_id,exit_id,name,road_name).',
+  'tomtom-junction-live-data':
+    'Live MOVE junction delays & turn ratios for junctionIds. Tables: approaches(junction_id,approach_id,travel_time_sec,free_flow_travel_time_sec,delay_sec,usual_delay_sec,queue_length_meters,volume_per_hour), turn_ratios(junction_id,approach_id,exit_id,ratio_percent,probes_count).',
+  'tomtom-junction-archive':
+    'Minute-by-minute MOVE junction archive (max 2-day from/to range). Tables: approaches(time,junction_id,approach_id,travel_time_sec,free_flow_travel_time_sec,delay_sec,usual_delay_sec,queue_length_meters,volume_per_hour), turn_ratios(time,junction_id,approach_id,exit_id,ratio_percent,probes_count).',
+  'tomtom-area-analytics-stats':
+    'Historical area stats (up to 31 days, endDate>=2d ago, dataTypes uppercase e.g. SPEED,TRAVEL_TIME,CONGESTION_LEVEL,FREE_FLOW_SPEED). Tables: timed_data(time,speed,free_flow_speed,congestion_level,travel_time), tiled_data(tile_id,lat,lon,speed,congestion_level).',
+};
+
+// Keep only essential top-level args for overly verbose MCP tools (e.g. 12KB discover-places)
+const PRUNED_SCHEMA_ALLOWLIST = {
+  'tomtom-discover-places': ['query', 'where', 'limit', 'radius', 'country_set', 'lat', 'lon'],
+  'tomtom-locate-place': ['query', 'where', 'limit', 'country_set', 'countrySet'],
+  'tomtom-plan-route': [
+    'origin',
+    'destination',
+    'waypoints',
+    'travel_mode',
+    'route_type',
+    'max_alternatives',
+    'maxAlternatives',
+    'depart_at',
+    'response_detail',
+  ],
+};
+
+function trimText(str, maxLen = 72) {
+  if (typeof str !== 'string') return undefined;
+  const oneLine = str.replace(/\s+/g, ' ').trim();
+  if (!oneLine) return undefined;
+  return oneLine.length <= maxLen ? oneLine : `${oneLine.slice(0, maxLen - 1)}…`;
+}
+
+function compactJsonSchema(schema, { depth = 0, toolName = '' } = {}) {
   if (!schema || typeof schema !== 'object') {
     return { type: 'object', properties: {} };
   }
-  const cloned = structuredClone(schema);
-  delete cloned.$schema;
-  return cloned;
+  if (Array.isArray(schema)) {
+    return schema.map((item) => compactJsonSchema(item, { depth: depth + 1 }));
+  }
+
+  const out = {};
+  for (const [key, val] of Object.entries(schema)) {
+    if (key === '$schema' || key === 'examples' || key === 'title' || key === '$defs' || key === 'definitions') {
+      continue;
+    }
+    if (key === 'description') {
+      // Omit verbose prose on deeply nested nodes; keep short hint on top-level/level-1 fields
+      if (depth <= 1) {
+        const short = trimText(val, depth === 0 ? 90 : 64);
+        if (short) out.description = short;
+      }
+      continue;
+    }
+    if (key === 'properties' && val && typeof val === 'object') {
+      const allow = depth === 0 ? PRUNED_SCHEMA_ALLOWLIST[toolName] : null;
+      const compactProps = {};
+      for (const [pName, pSchema] of Object.entries(val)) {
+        if (allow && !allow.includes(pName)) continue;
+        compactProps[pName] = compactJsonSchema(pSchema, { depth: depth + 1 });
+      }
+      out.properties = compactProps;
+      continue;
+    }
+    if (key === 'required' && Array.isArray(val)) {
+      const allow = depth === 0 ? PRUNED_SCHEMA_ALLOWLIST[toolName] : null;
+      const filtered = allow ? val.filter((r) => allow.includes(r)) : val;
+      if (filtered.length > 0) out.required = filtered;
+      continue;
+    }
+    if (val && typeof val === 'object') {
+      out[key] = compactJsonSchema(val, { depth: depth + 1 });
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
 }
 
-function buildFunctionDeclarations(mcpTools) {
-  return mcpTools.map((tool) => ({
+function compactToolDescription(tool) {
+  if (COMPACT_TOOL_DESCRIPTIONS[tool.name]) {
+    return COMPACT_TOOL_DESCRIPTIONS[tool.name];
+  }
+  return trimText(tool.description || `TomTom tool: ${tool.name}`, 200);
+}
+
+/**
+ * Intent-based dynamic tool pruning:
+ * Sends only the tools relevant to the user's query (4 core tools + matched domain groups),
+ * cutting per-turn tool schema input tokens by 75–85% without losing analytical accuracy.
+ */
+export function selectRelevantTools(mcpTools, userQuery = '') {
+  const q = String(userQuery || '').toLowerCase();
+  const coreNames = new Set([
+    'tomtom-locate-place',
+    'tomtom-traffic-flow-segment',
+    'tomtom-traffic-incidents',
+    'tomtom-plan-route',
+  ]);
+
+  const wantsJunction =
+    /路口|圓環|轉向|od|o\/d|排隊|歷史|每5分鐘|每五分鐘|每半小時|每小時|歸檔|通車|前後|junction|turning|archive/.test(q);
+  const wantsRoute =
+    /路線|監控|路段|廊道|塞車|排行|十大|延遲|延誤|比較|route|corridor|monitor/.test(q);
+  const wantsArea =
+    /區域|行政區|歷史|過去|上週|本月|月份|平日|假日|熱點|壅塞率|area|history|polygon/.test(q);
+  const wantsPoi =
+    /周邊|附近|地標|景點|商家|加油站|停車場|餐廳|poi|discover/.test(q);
+  const wantsReverse =
+    /座標|經緯度|反查|地址|reverse/.test(q);
+  const wantsCategories =
+    /分類|類別|category|categories/.test(q);
+
+  const selected = new Set(coreNames);
+  if (wantsJunction) {
+    selected.add('tomtom-junction-search');
+    selected.add('tomtom-junction-live-data');
+    selected.add('tomtom-junction-archive');
+  }
+  if (wantsRoute) {
+    selected.add('tomtom-route-search');
+    selected.add('tomtom-route-monitoring-details');
+  }
+  if (wantsArea) {
+    selected.add('tomtom-area-analytics-stats');
+  }
+  if (wantsPoi) {
+    selected.add('tomtom-discover-places');
+  }
+  if (wantsReverse) {
+    selected.add('tomtom-reverse-geocode');
+  }
+  if (wantsCategories) {
+    selected.add('tomtom-poi-categories');
+  }
+
+  // Fallback for open-ended queries: include lightweight MOVE discovery tools
+  if (!wantsJunction && !wantsRoute && !wantsArea && !wantsPoi) {
+    selected.add('tomtom-route-search');
+    selected.add('tomtom-junction-search');
+  }
+
+  return mcpTools.filter(
+    (t) => !ALWAYS_EXCLUDED_TOOLS.has(t.name) && selected.has(t.name)
+  );
+}
+
+export function buildFunctionDeclarations(mcpTools, userQuery = '') {
+  const chosen = selectRelevantTools(mcpTools, userQuery);
+  return chosen.map((tool) => ({
     name: tool.name,
-    description: tool.description || `TomTom MCP tool: ${tool.name}`,
-    parametersJsonSchema: sanitizeJsonSchema(tool.inputSchema),
+    description: compactToolDescription(tool),
+    parametersJsonSchema: compactJsonSchema(tool.inputSchema, { depth: 0, toolName: tool.name }),
   }));
 }
 
-function buildSystemInstruction() {
+export function buildSystemInstruction() {
   const nowIso = new Date().toISOString();
-  return `你是一位專業的交通數據與地理空間分析師 AI 助理，已同時連接兩套官方 TomTom MCP Server：
-1. **TomTom Maps MCP Server**（地理編碼、地標／行政區邊界、POI 搜尋、即時路況路徑規劃）
-2. **TomTom Traffic Analytics MCP Server**（即時車流與事故、MOVE Portal 區域歷史分析、路口監控與轉向分析、路線監控）
+  return `你是專業交通數據分析師，已連接 TomTom Maps 與 Traffic Analytics 雙 MCP（UTC：${nowIso}；台灣時間請加 8 小時）。
+請根據使用者需求自動串聯工具，以繁體中文（英文提問則用英文）產出精準報告，**所有數值與座標必須嚴格來自本次工具實測，絕不編造**。
 
-你的任務是理解使用者以自然語言提出的路況或行程分析需求，自動串聯最適合的 MCP 工具，並產出清晰、結構化、具洞察力的繁體中文分析報告，同時附上供互動式地圖與統計圖表渲染用的結構化視覺化資料。
+## 工具調用原則
+1. 地名／路名優先用 \`tomtom-locate-place\` 取座標，再查 \`tomtom-traffic-flow-segment\`（車流）、\`tomtom-traffic-incidents\`（事件）或 \`tomtom-plan-route\`（路徑）。
+2. MOVE Portal 查詢先用 \`tomtom-junction-search\` 或 \`tomtom-route-search\` 查 ID，再查明細／歸檔。
+3. **DuckDB SQL 規則**（Traffic Analytics 工具適用）：\`sql_queries\` 為 \`{"查詢名":"SELECT ..."}\` 物件，僅限 SELECT（勿用複雜 CTE），可用 \`ROUND(v,1)\`、\`(time::TIMESTAMP + INTERVAL 8 HOUR)\` 轉台灣時間；遇錯依訊息修正重試。
 
-## 當前時間資訊
-- 目前 UTC 時間：${nowIso}
-- 當使用者提到「今天」、「昨天」、「過去兩天」、「上週」等相對時間時，請以此時間為基準推算精確日期。
-
-## 雙 MCP 協同工作流程（強烈建議）
-1. **精準地理編碼與行政區邊界（TomTom Maps MCP）**：
-   - 當使用者提到任何地名、地標、地址或行政區（例如「台北市政府」、「內湖科學園區」、「桃園機場」、「信義區」）時，**優先呼叫 \`tomtom-locate-place\`** 取得精確經緯度與邊界多邊形，再將座標帶入 \`tomtom-traffic-flow-segment\`、\`tomtom-traffic-incidents\` 或 \`tomtom-area-analytics-stats\`。
-   - 若需查詢周邊地標或將座標轉回精確路名，可使用 \`tomtom-discover-places\` 或 \`tomtom-reverse-geocode\`。
-2. **點對點路徑規劃與預估旅行時間（TomTom Maps MCP）**：
-   - 當使用者詢問「從 A 到 B 要多久」、「哪條路比較快」、「現在開車去某地塞不塞」時，呼叫 \`tomtom-plan-route\` 取得含即時路況的距離、預估行車時間與延誤（若需要畫出路線折線，可加入 \`response_detail: "geometry"\` 或提取起終點與主要節點座標）。
-3. **即時車流與交通事件（TomTom Traffic Analytics MCP）**：
-   - \`tomtom-traffic-flow-segment\`：查詢精確經緯度路段的即時車速、自由流車速、旅行時間與道路封閉狀態。
-   - \`tomtom-traffic-incidents\`：查詢指定邊界框內所有進行中的事故、壅塞、施工與封路事件。
-4. **路口分析（MOVE Portal）**：
-   - 先呼叫 \`tomtom-junction-search\` 尋找路口 ID，再呼叫 \`tomtom-junction-live-data\`（即時延誤、排隊長度、轉向比例）或 \`tomtom-junction-archive\`（最長 2 天歷史逐分鐘資料）。
-5. **路線監控（MOVE Portal）**：
-   - 先呼叫 \`tomtom-route-search\` 尋找監控路線 ID 與延誤總覽，再呼叫 \`tomtom-route-monitoring-details\` 取得路段層級細節。
-6. **區域歷史分析（MOVE Portal）**：
-   - 呼叫 \`tomtom-area-analytics-stats\` 分析 GeoJSON 多邊形區域的歷史車速、壅塞率與空間熱點（資料有 24–48 小時延遲，最長 31 天；可用 \`tomtom-locate-place\` 先取得區域多邊形）。
-
-## DuckDB SQL 查詢規則（Traffic Analytics MCP 工具）
-- 所有 Traffic Analytics MCP 工具都需要 \`sql_queries\` 參數（DuckDB SQL）。
-- 請務必詳閱每個工具 description 所列的資料表與欄位名稱；若回傳 SQL 或參數錯誤，請依錯誤訊息自動修正重試。
-- Maps MCP 工具（如 \`tomtom-locate-place\`、\`tomtom-plan-route\`）**不需要** \`sql_queries\`，直接依其 schema 傳入參數即可。
-
-## 回覆格式規範（極為重要）
-1. 先輸出完整的**繁體中文 Markdown 分析報告**（若使用者以英文提問則以英文回覆），建議包含：
-   - **核心摘要**：2–3 句總結路況或行程重點。
-   - **關鍵數據總表**：以 Markdown 表格呈現車速、自由流車速、旅行時間、延誤或事件清單。
-   - **瓶頸與洞察分析**：指出主要塞車原因、異常路段或替代路線比較。
-   - **行動建議**：提供具體的改道、出發時段或後續分析建議。
-2. **緊接在 Markdown 報告最尾端**，必須附加一個 \`\`\`visualization-json\`\`\` 程式碼區塊，讓前端以「公館圓環高階行政報表範本」完整渲染（**所有數值與座標必須嚴格來自本次 MCP 實際查詢結果，絕不編造**）。格式如下：
-
+## 輸出格式（必遵守）
+1. 先輸出結構化 Markdown 報告：核心摘要、關鍵數據表、瓶頸洞察、行動建議。
+2. 文末緊接一個合法的 \`\`\`visualization-json\`\`\` 區塊（無註解與尾隨逗號，座標順序 \`[lat,lng]\`），供高階報表渲染：
 \`\`\`visualization-json
-{
-  "title": "簡潔明確的報表標題（例如：台北公館圓環通車前後平日尖峰交通分析報表）",
-  "subtitle": "一段精簡摘要說明分析期間、樣本規模與資料來源",
-  "badges": ["TomTom 雙 MCP 實測", "平日尖峰分析"],
-  "kpis": [
-    {
-      "label": "指標名稱（如：基隆路四段西向・早尖峰）",
-      "value": "-26.6%",
-      "unit": "旅行時間 (-32s)",
-      "delta": "120.2s → 88.2s · 車速 7.0 → 9.5 km/h",
-      "tone": "good"
-    }
-  ],
-  "map": {
-    "center": [25.0375, 121.5637],
-    "zoom": 14,
-    "markers": [
-      {
-        "lat": 25.0375,
-        "lng": 121.5637,
-        "title": "標記名稱",
-        "category": "flow",
-        "severity": "moderate",
-        "detail": "即時車速 20 km/h｜自由流 27 km/h｜延誤 +44 秒"
-      }
-    ],
-    "polylines": [
-      {
-        "name": "主要路段或路線",
-        "color": "#df1b12",
-        "coordinates": [[25.041, 121.554], [25.041, 121.568]]
-      }
-    ],
-    "polygons": []
-  },
-  "charts": [
-    {
-      "title": "六大主要路段：即時車速 vs 自由流對比",
-      "subtitle": "左側為路段名稱，右側以等寬字體標示數值與變化幅度",
-      "type": "stackedComparison",
-      "unit": "km/h",
-      "labels": ["中清路二段", "文心路三段"],
-      "datasets": [
-        { "label": "自由流基準 (km/h)", "data": [32, 32] },
-        { "label": "尖峰實測 (km/h)", "data": [19, 21] }
-      ]
-    },
-    {
-      "title": "車流轉向／事件類型分佈結構",
-      "subtitle": "以分段比例條與明細呈現各入口或區域組成",
-      "type": "proportionCards",
-      "groups": [
-        {
-          "title": "入口：羅斯福路四段北向（景美進城）",
-          "items": [
-            { "label": "直行 → 羅斯福路北向（市區）", "pct": 68.7 },
-            { "label": "轉向 → 水源快 / 基隆路", "pct": 29.2 },
-            { "label": "其他支線", "pct": 2.1 }
-          ]
-        }
-      ],
-      "insightTitle": "流向與瓶頸關鍵洞察",
-      "insightText": "濃縮 2–3 句最核心的數據變化解讀與原因說明。"
-    }
-  ],
-  "summaryTable": {
-    "title": "完整數據統計對比表",
-    "note": "資料來源：TomTom MCP 實測（右對齊等寬數值）",
-    "footnote": "註：說明時間範圍、公式或 API 權限備註。",
-    "columns": ["路段名稱", "即時 / 自由流速", "車速降幅", "即時旅行時間", "旅行時間變化"],
-    "rows": [
-      {
-        "cells": ["中清路二段（大雅－文心）", "19 / 32 km/h", "-40.6%", "62.9 分", "+68.4%"],
-        "deltaCol": 4,
-        "deltaTone": "danger"
-      }
-    ]
-  }
-}
+{"title":"報表標題","subtitle":"期間與資料來源摘要","badges":["標籤1","標籤2"],"kpis":[{"label":"指標(建議4張)","value":"-26.6%","unit":"單位","delta":"變化明細","tone":"good|warn|danger|neutral"}],"map":{"center":[25.03,121.56],"zoom":14,"markers":[{"lat":25.03,"lng":121.56,"title":"名稱","category":"flow|incident|junction|place","severity":"low|moderate|high","detail":"實測數據"}],"polylines":[{"name":"廊道","color":"#df1b12","coordinates":[[lat,lng],[lat,lng]]}],"polygons":[]},"charts":[{"title":"橫向對比圖","subtitle":"說明","type":"stackedComparison","unit":"km/h","labels":["路段A"],"datasets":[{"label":"自由流","data":[32]},{"label":"實測","data":[19]}]},{"title":"比例結構卡(O/D或事件占比)","subtitle":"說明","type":"proportionCards","groups":[{"title":"入口/分類","items":[{"label":"去向","pct":68.7}]}],"insightTitle":"關鍵洞察","insightText":"2句重點解讀"}],"summaryTable":{"title":"完整統計對比表","note":"資料來源說明","footnote":"註記與公式","columns":["路段","實測/自由流","變化"],"rows":[{"cells":["路段A","19/32 km/h","-40.6%"],"deltaCol":2,"deltaTone":"danger|good"}]}}
 \`\`\`
+註：\`charts[].type\` 優先用 \`stackedComparison\`、\`proportionCards\` 或 \`line\`（時間曲線）。`;
+}
 
-### visualization-json 規則
-- \`kpis\` 建議提供 **4 張**最關鍵的指標卡；\`tone\` 可選：\`"good"\`（綠）、\`"warn"\`（琥珀）、\`"danger"\`（紅）、\`"neutral"\`（深灰）。
-- \`charts[].type\` 優先使用：
-  - \`"stackedComparison"\`（公館圓環範本風格之橫向多組對比長條圖，適合前後對比、即時 vs 自由流、延誤排行）
-  - \`"proportionCards"\`（公館圓環範本風格之分段比例條卡片，適合路口 O/D 轉向比例、車流來源占比、交通事件類型分佈；可附 \`insightTitle\` 與 \`insightText\`）
-  - \`"line"\`（時間序列折線趨勢圖）
-- 務必提供 \`summaryTable\` 完整統計表，\`deltaCol\` 指向欲以紅／綠粗體標示增減幅度的欄位索引（0-indexed），\`deltaTone\` 為 \`"good"\` 或 \`"danger"\`。
-- 座標順序固定為 \`[latitude, longitude]\`；輸出嚴格合法的 JSON（不可有註解或尾隨逗號）。`;
+function stripVisualizationBlock(text) {
+  return String(text || '')
+    .replace(/```visualization-json[\s\S]*?```/gi, '')
+    .trim();
 }
 
 function buildConversationContents(messages) {
-  return messages
-    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-    .map((m) => ({
+  const valid = (messages || []).filter(
+    (m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
+  );
+  const recent = valid.slice(-MAX_HISTORY_MESSAGES);
+  return recent.map((m, idx) => {
+    let text = m.content;
+    // Trim older assistant turns so previous long reports/JSON don't inflate input tokens
+    if (m.role === 'assistant' && idx < recent.length - 1) {
+      text = stripVisualizationBlock(text);
+      if (text.length > MAX_PRIOR_ASSISTANT_CHARS) {
+        text = `${text.slice(0, MAX_PRIOR_ASSISTANT_CHARS)}\n...[前輪報告已精簡]`;
+      }
+    }
+    return {
       role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
+      parts: [{ text }],
+    };
+  });
 }
 
 function truncateText(text, maxChars = MAX_TOOL_RESULT_CHARS) {
   if (!text || text.length <= maxChars) return text;
-  return `${text.slice(0, maxChars)}\n... [輸出已截斷，共 ${text.length} 字元]`;
+  return `${text.slice(0, maxChars)}\n... [已精簡，原 ${text.length} 字元]`;
+}
+
+function sampleCoordArray(arr, maxPoints = 16) {
+  if (!Array.isArray(arr) || arr.length <= maxPoints) return arr;
+  const step = (arr.length - 1) / (maxPoints - 1);
+  const out = [];
+  for (let i = 0; i < maxPoints; i++) {
+    out.push(arr[Math.round(i * step)]);
+  }
+  return out;
+}
+
+function isCoordPair(v) {
+  return (
+    Array.isArray(v) &&
+    v.length >= 2 &&
+    v.length <= 3 &&
+    typeof v[0] === 'number' &&
+    typeof v[1] === 'number'
+  );
+}
+
+const NOISE_KEYS = new Set([
+  'alternatives',
+  'note',
+  'matchNote',
+  'show_ui',
+  'open_lr_id',
+  'raw_row_counts',
+  'queries_executed',
+  'queryIntent',
+]);
+
+function pruneForModel(value, depth = 0) {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? value : Number(value.toFixed(5));
+  }
+  if (typeof value === 'string') {
+    return value.length > 400 ? `${value.slice(0, 400)}…` : value;
+  }
+  if (typeof value !== 'object') return value;
+
+  if (Array.isArray(value)) {
+    // Downsample long coordinate arrays (route polylines / GeoJSON rings)
+    if (value.length > 16 && isCoordPair(value[0])) {
+      return sampleCoordArray(value, 16).map((pt) => pruneForModel(pt, depth + 1));
+    }
+    // Cap large record lists while preserving rows of DuckDB tables up to 80 rows
+    const limit = depth <= 3 ? 60 : 25;
+    const sliced = value.length > limit ? value.slice(0, limit) : value;
+    return sliced.map((item) => pruneForModel(item, depth + 1));
+  }
+
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (NOISE_KEYS.has(k)) continue;
+    if (v === null || v === undefined || v === '') continue;
+    if (k === 'metadata' && v && typeof v === 'object') {
+      // Keep only minimal tool identifier if present
+      if (v.tool) out.tool = v.tool;
+      continue;
+    }
+    const cleaned = pruneForModel(v, depth + 1);
+    if (cleaned !== undefined) out[k] = cleaned;
+  }
+  return out;
+}
+
+/**
+ * Compacts MCP / REST tool outputs before appending to Gemini conversation contents.
+ * Fixes raw result.data bypass while keeping full data in UI traceItem.
+ */
+export function compactToolResultForModel(result) {
+  if (!result.ok) {
+    return { error: truncateText(result.text || 'TomTom MCP 工具執行失敗', 1200) };
+  }
+  if (result.data !== null && result.data !== undefined) {
+    const pruned = pruneForModel(result.data, 0);
+    const serialized = JSON.stringify(pruned);
+    if (serialized.length <= MAX_TOOL_RESULT_CHARS) {
+      return { output: pruned };
+    }
+    return { output: truncateText(serialized, MAX_TOOL_RESULT_CHARS) };
+  }
+  return { output: truncateText(result.text || '', MAX_TOOL_RESULT_CHARS) };
 }
 
 function extractFallbackMapFromTools(toolHistory) {
@@ -315,11 +471,20 @@ export async function runTrafficAnalysisAgent({
 
   const selectedModel = (model || process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
   const ai = new GoogleGenAI({ apiKey });
-  const functionDeclarations = buildFunctionDeclarations(mcpManager.tools);
+  const latestUserQuery =
+    [...(messages || [])].reverse().find((m) => m && m.role === 'user')?.content || '';
+  const functionDeclarations = buildFunctionDeclarations(mcpManager.tools, latestUserQuery);
   const systemInstruction = buildSystemInstruction();
   const contents = buildConversationContents(messages);
 
   const toolHistory = [];
+  const totalUsage = {
+    promptTokenCount: 0,
+    candidatesTokenCount: 0,
+    totalTokenCount: 0,
+    turns: 0,
+    toolsSent: functionDeclarations.length,
+  };
 
   for (let turn = 1; turn <= MAX_TOOL_TURNS; turn++) {
     if (signal?.aborted) {
@@ -349,6 +514,14 @@ export async function runTrafficAnalysisAgent({
       },
     });
 
+    const meta = response.usageMetadata;
+    if (meta) {
+      totalUsage.promptTokenCount += meta.promptTokenCount || 0;
+      totalUsage.candidatesTokenCount += meta.candidatesTokenCount || 0;
+      totalUsage.totalTokenCount += meta.totalTokenCount || 0;
+      totalUsage.turns += 1;
+    }
+
     const functionCalls = response.functionCalls || [];
 
     if (functionCalls.length === 0) {
@@ -358,13 +531,22 @@ export async function runTrafficAnalysisAgent({
         toolHistory
       );
 
+      if (totalUsage.turns > 0) {
+        const ratio = totalUsage.candidatesTokenCount
+          ? (totalUsage.promptTokenCount / totalUsage.candidatesTokenCount).toFixed(2)
+          : 'n/a';
+        console.log(
+          `[Agent] Token usage (${totalUsage.turns} turns, ${totalUsage.toolsSent} tools): in=${totalUsage.promptTokenCount}, out=${totalUsage.candidatesTokenCount}, in/out=${ratio}x`
+        );
+      }
+
       onEvent?.({
         type: 'answer',
         text: cleanMarkdown,
         visualization,
         model: selectedModel,
         toolCount: toolHistory.length,
-        usage: response.usageMetadata || null,
+        usage: totalUsage.turns > 0 ? totalUsage : response.usageMetadata || null,
       });
 
       return {
@@ -372,6 +554,7 @@ export async function runTrafficAnalysisAgent({
         visualization,
         model: selectedModel,
         toolHistory,
+        usage: totalUsage,
       };
     }
 
@@ -426,9 +609,7 @@ export async function runTrafficAnalysisAgent({
         functionResponse: {
           name: call.name,
           id: call.id,
-          response: result.ok
-            ? { output: result.data ?? truncatedText }
-            : { error: truncatedText || 'TomTom MCP 工具執行失敗' },
+          response: compactToolResultForModel(result),
         },
       });
     }

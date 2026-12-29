@@ -200,7 +200,7 @@ function requireKey(key, envName) {
   return cleaned;
 }
 
-function samplePoints(points, maxCount = 60) {
+function samplePoints(points, maxCount = 24) {
   if (!Array.isArray(points) || points.length <= maxCount) return points;
   const step = (points.length - 1) / (maxCount - 1);
   const sampled = [];
@@ -222,7 +222,7 @@ export async function callServerlessTomTomTool(name, args = {}, keys = {}) {
       const key = requireKey(devKey, 'TOMTOM_API_KEY');
       const q = encodeURIComponent(args.query || '');
       const country = args.countrySet ? `&countrySet=${encodeURIComponent(args.countrySet)}` : '';
-      const url = `${TOMTOM_BASE}/search/2/geocode/${q}.json?key=${encodeURIComponent(key)}&limit=5&language=zh-TW${country}`;
+      const url = `${TOMTOM_BASE}/search/2/geocode/${q}.json?key=${encodeURIComponent(key)}&limit=3&language=zh-TW${country}`;
       const raw = await fetchJson(url);
       data = {
         results: (raw.results || []).map((r) => ({
@@ -236,7 +236,7 @@ export async function callServerlessTomTomTool(name, args = {}, keys = {}) {
     } else if (name === 'tomtom-discover-places') {
       const key = requireKey(devKey, 'TOMTOM_API_KEY');
       const q = encodeURIComponent(args.query || '');
-      const limit = Math.min(Number(args.limit) || 8, 20);
+      const limit = Math.min(Number(args.limit) || 6, 12);
       let url = `${TOMTOM_BASE}/search/2/search/${q}.json?key=${encodeURIComponent(key)}&limit=${limit}&language=zh-TW`;
       if (typeof args.lat === 'number' && typeof args.lon === 'number') {
         url += `&lat=${args.lat}&lon=${args.lon}&radius=${Number(args.radius) || 3000}`;
@@ -273,12 +273,15 @@ export async function callServerlessTomTomTool(name, args = {}, keys = {}) {
       data = {
         routes: (raw.routes || []).map((route, idx) => {
           const allPts = (route.legs || []).flatMap((leg) =>
-            (leg.points || []).map((p) => [p.latitude, p.longitude])
+            (leg.points || []).map((p) => [
+              Number(p.latitude.toFixed(5)),
+              Number(p.longitude.toFixed(5)),
+            ])
           );
           return {
             routeIndex: idx,
             summary: route.summary,
-            polylineSampled: samplePoints(allPts, 60),
+            polylineSampled: samplePoints(allPts, 24),
           };
         }),
       };
@@ -322,29 +325,32 @@ export async function callServerlessTomTomTool(name, args = {}, keys = {}) {
       for (const item of bboxList.slice(0, 3)) {
         const url = `${TOMTOM_BASE}/traffic/services/5/incidentDetails?key=${encodeURIComponent(key)}&bbox=${encodeURIComponent(item.bbox)}&fields=${fields}&language=zh-TW&timeValidityFilter=present`;
         const raw = await fetchJson(url);
-        const incidents = (raw.incidents || []).slice(0, 40).map((inc) => {
-          const props = inc.properties || {};
-          const coords = inc.geometry?.coordinates;
-          let point = null;
-          if (Array.isArray(coords)) {
-            const first = Array.isArray(coords[0]) ? coords[0] : coords;
-            if (first.length >= 2 && Number.isFinite(first[0]) && Number.isFinite(first[1])) {
-              point = { lat: first[1], lng: first[0] };
+        const incidents = (raw.incidents || [])
+          .sort((a, b) => (b.properties?.delay || 0) - (a.properties?.delay || 0))
+          .slice(0, 20)
+          .map((inc) => {
+            const props = inc.properties || {};
+            const coords = inc.geometry?.coordinates;
+            let point = null;
+            if (Array.isArray(coords)) {
+              const first = Array.isArray(coords[0]) ? coords[0] : coords;
+              if (first.length >= 2 && Number.isFinite(first[0]) && Number.isFinite(first[1])) {
+                point = { lat: Number(first[1].toFixed(5)), lng: Number(first[0].toFixed(5)) };
+              }
             }
-          }
-          return {
-            area: item.name || 'Area',
-            iconCategory: props.iconCategory,
-            magnitudeOfDelay: props.magnitudeOfDelay,
-            delaySec: props.delay || 0,
-            lengthMeters: props.length || 0,
-            from: props.from || '',
-            to: props.to || '',
-            roadNumbers: props.roadNumbers || [],
-            description: props.events?.[0]?.description || '',
-            point,
-          };
-        });
+            return {
+              area: item.name || 'Area',
+              iconCategory: props.iconCategory,
+              magnitudeOfDelay: props.magnitudeOfDelay,
+              delaySec: props.delay || 0,
+              lengthMeters: props.length || 0,
+              from: props.from || '',
+              to: props.to || '',
+              roadNumbers: props.roadNumbers || [],
+              description: props.events?.[0]?.description || '',
+              point,
+            };
+          });
         allResults.push({
           area: item.name || 'Area',
           bbox: item.bbox,
@@ -375,7 +381,7 @@ export async function callServerlessTomTomTool(name, args = {}, keys = {}) {
       throw new Error(`不支援的工具名稱：${name}`);
     }
 
-    const text = JSON.stringify(data, null, 2);
+    const text = JSON.stringify(data);
     return {
       ok: true,
       isError: false,
