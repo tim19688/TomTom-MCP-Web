@@ -799,7 +799,7 @@ function renderCompletedReport(report) {
   const toolCount = report.toolHistory?.length || 0;
   setStatusPill('分析完成', 'ok');
   els.reportMetaText.textContent = [
-    report.model || 'gemini-3-flash-preview',
+    report.model || 'gemini-4-neon',
     `${toolCount} 次 MCP 查詢`,
     formatDateTime(report.completedAt || report.createdAt),
   ]

@@ -469,7 +469,16 @@ export async function runTrafficAnalysisAgent({
 
   await mcpManager.ensureConnected();
 
-  const selectedModel = (model || process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
+  const selectedModel = (model || process.env.GEMINI_MODEL || 'gemini-4-neon').trim();
+  const thinkingLevel = (process.env.GEMINI_THINKING_LEVEL || 'MEDIUM').trim().toUpperCase();
+  const defaultTier = selectedModel.startsWith('gemini-4-') ? 'priority' : '';
+  let activeServiceTier = (process.env.GEMINI_SERVICE_TIER ?? defaultTier).trim().toLowerCase();
+  const isModernGemini =
+    selectedModel.startsWith('gemini-4-') ||
+    selectedModel.startsWith('gemini-3.6') ||
+    selectedModel.startsWith('gemini-3.8') ||
+    selectedModel.startsWith('gemini-helium');
+
   const ai = new GoogleGenAI({ apiKey });
   const latestUserQuery =
     [...(messages || [])].reverse().find((m) => m && m.role === 'user')?.content || '';
@@ -484,6 +493,8 @@ export async function runTrafficAnalysisAgent({
     totalTokenCount: 0,
     turns: 0,
     toolsSent: functionDeclarations.length,
+    thinkingLevel: isModernGemini ? thinkingLevel : undefined,
+    serviceTier: activeServiceTier || 'standard',
   };
 
   for (let turn = 1; turn <= MAX_TOOL_TURNS; turn++) {
@@ -501,18 +512,51 @@ export async function runTrafficAnalysisAgent({
       turn,
     });
 
-    const response = await ai.models.generateContent({
-      model: selectedModel,
-      contents,
-      config: {
+    const buildRequestConfig = (tier) => {
+      const cfg = {
         systemInstruction,
-        temperature: 0.2,
         tools:
           functionDeclarations.length > 0
             ? [{ functionDeclarations }]
             : undefined,
-      },
-    });
+      };
+      if (isModernGemini) {
+        // Gemini 4 / Neon: use thinkingConfig.thinkingLevel (default MEDIUM) and omit deprecated temperature
+        cfg.thinkingConfig = { thinkingLevel };
+      } else {
+        cfg.temperature = 0.2;
+      }
+      if (tier && tier !== 'standard') {
+        cfg.serviceTier = tier;
+      }
+      return cfg;
+    };
+
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: selectedModel,
+        contents,
+        config: buildRequestConfig(activeServiceTier),
+      });
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (
+        activeServiceTier === 'priority' &&
+        /service_tier|serviceTier|priority/i.test(msg)
+      ) {
+        console.warn('[Agent] Priority tier unavailable on this key, falling back to standard tier.');
+        activeServiceTier = 'standard';
+        totalUsage.serviceTier = 'standard';
+        response = await ai.models.generateContent({
+          model: selectedModel,
+          contents,
+          config: buildRequestConfig('standard'),
+        });
+      } else {
+        throw err;
+      }
+    }
 
     const meta = response.usageMetadata;
     if (meta) {
@@ -536,7 +580,7 @@ export async function runTrafficAnalysisAgent({
           ? (totalUsage.promptTokenCount / totalUsage.candidatesTokenCount).toFixed(2)
           : 'n/a';
         console.log(
-          `[Agent] Token usage (${totalUsage.turns} turns, ${totalUsage.toolsSent} tools): in=${totalUsage.promptTokenCount}, out=${totalUsage.candidatesTokenCount}, in/out=${ratio}x`
+          `[Agent] ${selectedModel} (${totalUsage.thinkingLevel || 'default'}/${totalUsage.serviceTier}) usage (${totalUsage.turns} turns, ${totalUsage.toolsSent} tools): in=${totalUsage.promptTokenCount}, out=${totalUsage.candidatesTokenCount}, in/out=${ratio}x`
         );
       }
 

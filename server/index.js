@@ -28,11 +28,12 @@ app.get('/api/status', (_req, res) => {
     mcp: mcpManager.getStatus(),
     gemini: {
       hasServerKey: hasServerGeminiKey(),
-      defaultModel: process.env.GEMINI_MODEL || 'gemini-3-flash-preview',
+      defaultModel: process.env.GEMINI_MODEL || 'gemini-4-neon',
       availableModels: [
-        { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash（推薦・快速均衡）' },
-        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite（輕量極速）' },
-        { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro（深度推理）' },
+        { id: 'gemini-4-neon', label: 'Gemini Neon（Medium・極速模式｜預設）' },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash（快速均衡）' },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite（輕量低成本）' },
+        { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview（相容模式）' },
       ],
     },
   });
@@ -115,7 +116,7 @@ app.post('/api/reports/:id/run', async (req, res) => {
     model ||
     report.model ||
     process.env.GEMINI_MODEL ||
-    'gemini-3-flash-preview'
+    'gemini-4-neon'
   ).trim();
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

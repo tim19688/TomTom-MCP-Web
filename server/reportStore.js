@@ -54,7 +54,7 @@ class ReportStore {
     const record = {
       id,
       query,
-      model: model || process.env.GEMINI_MODEL || 'gemini-3-flash-preview',
+      model: model || process.env.GEMINI_MODEL || 'gemini-4-neon',
       status: 'pending', // pending | running | completed | error
       createdAt: new Date().toISOString(),
       completedAt: null,
