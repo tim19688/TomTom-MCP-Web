@@ -986,6 +986,19 @@ async function runReportStreaming(id) {
 }
 
 async function init() {
+  try {
+    const authRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    const authData = await authRes.json().catch(() => ({}));
+    if (!authRes.ok || !authData.authenticated) {
+      const nextUrl = `${window.location.pathname}${window.location.search}`;
+      window.location.replace(`/login.html?next=${encodeURIComponent(nextUrl)}`);
+      return;
+    }
+  } catch {
+    window.location.replace('/login.html');
+    return;
+  }
+
   if (!reportId) {
     setStatusPill('缺少報告編號', 'err');
     els.reportTitle.textContent = '找不到指定的分析報告';
@@ -997,7 +1010,14 @@ async function init() {
   // Try server first, then fall back to localStorage cache (for stateless Vercel instances)
   let report = null;
   try {
-    const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`);
+    const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, {
+      credentials: 'same-origin',
+    });
+    if (res.status === 401) {
+      const nextUrl = `${window.location.pathname}${window.location.search}`;
+      window.location.replace(`/login.html?next=${encodeURIComponent(nextUrl)}`);
+      return;
+    }
     const data = await res.json();
     if (res.ok && data.ok && data.report) {
       report = data.report;

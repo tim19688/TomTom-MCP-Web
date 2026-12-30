@@ -29,12 +29,25 @@
             <span class="status-dot" id="mcpStatusDot"></span>
             <span id="mcpStatusText">檢查 MCP 連線...</span>
           </button>
+          <button type="button" id="usersBtn" class="icon-text-btn hidden" title="管理系統使用者帳號">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+            <span>帳號管理</span>
+          </button>
           <button type="button" id="settingsBtn" class="icon-text-btn" title="API 金鑰與模型設定">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
             <span>設定</span>
+          </button>
+          <span id="userBadge" class="user-chip hidden"></span>
+          <button type="button" id="logoutBtn" class="icon-text-btn hidden" title="登出系統">
+            <span>登出</span>
           </button>
         </div>
       </div>
@@ -190,6 +203,56 @@
           <button type="submit" id="saveSettingsBtn" class="btn-primary">套用設定</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Admin Account Management Modal -->
+  <div class="modal-backdrop hidden" id="usersModal" role="dialog" aria-modal="true" aria-labelledby="usersModalTitle">
+    <div class="modal-card users-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="usersModalTitle">系統帳號管理</h2>
+          <p class="modal-sub">系統管理者（Admin）可在此新增一般使用者帳號、重設密碼或移除帳號</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="usersModal" aria-label="關閉">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="createUserForm" class="user-create-box">
+          <h3>新增使用者帳號</h3>
+          <div class="user-create-grid">
+            <div class="field-group">
+              <label for="newUsernameInput">使用者 ID *</label>
+              <input type="text" id="newUsernameInput" placeholder="例：user01（英數/._-）" required autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label for="newPasswordInput">登入密碼 *</label>
+              <input type="password" id="newPasswordInput" placeholder="至少 4 個字元" required autocomplete="new-password" />
+            </div>
+            <div class="field-group">
+              <label for="newDisplayNameInput">顯示名稱（選填）</label>
+              <input type="text" id="newDisplayNameInput" placeholder="例：交通工程師 王小明" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label for="newRoleSelect">帳號角色</label>
+              <select id="newRoleSelect">
+                <option value="user">一般使用者（可登入與查詢分析）</option>
+                <option value="admin">系統管理者（含帳號管理權限）</option>
+              </select>
+            </div>
+          </div>
+          <div id="userFormError" class="inline-error hidden"></div>
+          <div id="userFormSuccess" class="inline-success hidden"></div>
+          <div class="user-create-actions">
+            <button type="submit" id="createUserBtn" class="btn-primary">新增帳號</button>
+          </div>
+        </form>
+
+        <h3 class="user-list-title">已註冊帳號清單</h3>
+        <div id="userList" class="user-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" data-close-modal="usersModal">關閉</button>
+      </div>
     </div>
   </div>
 

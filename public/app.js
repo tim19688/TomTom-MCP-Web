@@ -1,4 +1,5 @@
 const state = {
+  user: null,
   serverStatus: null,
   model: localStorage.getItem('gemini_model') || sessionStorage.getItem('gemini_model') || 'gemini-3-flash-preview',
   geminiApiKey: localStorage.getItem('gemini_api_key') || sessionStorage.getItem('gemini_api_key') || '',
@@ -11,6 +12,9 @@ const els = {
   mcpStatusBtn: document.getElementById('mcpStatusBtn'),
   mcpStatusDot: document.getElementById('mcpStatusDot'),
   mcpStatusText: document.getElementById('mcpStatusText'),
+  usersBtn: document.getElementById('usersBtn'),
+  userBadge: document.getElementById('userBadge'),
+  logoutBtn: document.getElementById('logoutBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   queryForm: document.getElementById('queryForm'),
   promptInput: document.getElementById('promptInput'),
@@ -37,6 +41,16 @@ const els = {
   tomtomEnvBadge: document.getElementById('tomtomEnvBadge'),
   moveEnvBadge: document.getElementById('moveEnvBadge'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+  usersModal: document.getElementById('usersModal'),
+  createUserForm: document.getElementById('createUserForm'),
+  newUsernameInput: document.getElementById('newUsernameInput'),
+  newPasswordInput: document.getElementById('newPasswordInput'),
+  newDisplayNameInput: document.getElementById('newDisplayNameInput'),
+  newRoleSelect: document.getElementById('newRoleSelect'),
+  userFormError: document.getElementById('userFormError'),
+  userFormSuccess: document.getElementById('userFormSuccess'),
+  createUserBtn: document.getElementById('createUserBtn'),
+  userList: document.getElementById('userList'),
 };
 
 function escapeHtml(text) {
@@ -411,8 +425,8 @@ document.querySelectorAll('[data-close-modal]').forEach((btn) => {
   });
 });
 
-[els.mcpModal, els.settingsModal].forEach((modal) => {
-  modal.addEventListener('click', (e) => {
+[els.mcpModal, els.settingsModal, els.usersModal].forEach((modal) => {
+  modal?.addEventListener('click', (e) => {
     if (e.target === modal) closeModal(modal);
   });
 });
@@ -421,9 +435,206 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeModal(els.mcpModal);
     closeModal(els.settingsModal);
+    closeModal(els.usersModal);
   }
 });
 
-// Init
-fetchStatus();
-fetchHistory();
+// ---------- Auth Guard & Admin Account Management ----------
+
+function showUserFormFeedback(errMsg = '', okMsg = '') {
+  if (errMsg) {
+    els.userFormError.textContent = errMsg;
+    els.userFormError.classList.remove('hidden');
+  } else {
+    els.userFormError.textContent = '';
+    els.userFormError.classList.add('hidden');
+  }
+  if (okMsg) {
+    els.userFormSuccess.textContent = okMsg;
+    els.userFormSuccess.classList.remove('hidden');
+  } else {
+    els.userFormSuccess.textContent = '';
+    els.userFormSuccess.classList.add('hidden');
+  }
+}
+
+function renderUserList(users) {
+  if (!Array.isArray(users) || users.length === 0) {
+    els.userList.innerHTML = '<p class="settings-note">目前尚無任何帳號資料。</p>';
+    return;
+  }
+
+  els.userList.innerHTML = users
+    .map((u) => {
+      const roleLabel = u.role === 'admin' ? '系統管理者' : '一般使用者';
+      const roleCls = u.role === 'admin' ? 'admin' : '';
+      const created = u.createdAt ? `建立於 ${formatTime(u.createdAt)}` : '';
+      return `
+        <div class="user-row">
+          <div class="user-row-main">
+            <div class="user-row-top">
+              <span class="user-row-id">${escapeHtml(u.username)}</span>
+              <span class="role-pill ${roleCls}">${roleLabel}</span>
+              ${u.displayName && u.displayName !== u.username ? `<span class="user-row-name">${escapeHtml(u.displayName)}</span>` : ''}
+            </div>
+            ${created ? `<div class="user-row-meta">${escapeHtml(created)}</div>` : ''}
+          </div>
+          <div class="user-row-actions">
+            <button type="button" class="btn-secondary btn-xs" data-reset-pw="${escapeHtml(u.username)}">重設密碼</button>
+            ${
+              u.isSystemAdmin
+                ? ''
+                : `<button type="button" class="btn-danger-ghost" data-delete-user="${escapeHtml(u.username)}">刪除</button>`
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  els.userList.querySelectorAll('[data-reset-pw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const target = btn.getAttribute('data-reset-pw');
+      const newPw = window.prompt(`請輸入帳號「${target}」的新密碼（至少 4 個字元）：`);
+      if (newPw === null) return;
+      showUserFormFeedback();
+      try {
+        const res = await fetch(`/api/users/${encodeURIComponent(target)}/password`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ password: newPw }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || '重設密碼失敗');
+        }
+        showUserFormFeedback('', `已更新帳號「${target}」的登入密碼。`);
+      } catch (err) {
+        showUserFormFeedback(err.message || '重設密碼失敗');
+      }
+    });
+  });
+
+  els.userList.querySelectorAll('[data-delete-user]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const target = btn.getAttribute('data-delete-user');
+      if (!window.confirm(`確定要刪除帳號「${target}」嗎？刪除後該使用者將無法再登入系統。`)) {
+        return;
+      }
+      showUserFormFeedback();
+      try {
+        const res = await fetch(`/api/users/${encodeURIComponent(target)}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || '刪除帳號失敗');
+        }
+        showUserFormFeedback('', `已刪除帳號「${target}」。`);
+        await fetchUsers();
+      } catch (err) {
+        showUserFormFeedback(err.message || '刪除帳號失敗');
+      }
+    });
+  });
+}
+
+async function fetchUsers() {
+  try {
+    const res = await fetch('/api/users', { credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      window.location.replace('/login.html');
+      return;
+    }
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || '無法載入帳號清單');
+    }
+    renderUserList(data.users || []);
+  } catch (err) {
+    showUserFormFeedback(err.message || '無法載入帳號清單');
+  }
+}
+
+els.usersBtn?.addEventListener('click', async () => {
+  showUserFormFeedback();
+  openModal(els.usersModal);
+  await fetchUsers();
+});
+
+els.createUserForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showUserFormFeedback();
+
+  const username = els.newUsernameInput.value.trim();
+  const password = els.newPasswordInput.value;
+  const displayName = els.newDisplayNameInput.value.trim();
+  const role = els.newRoleSelect.value;
+
+  els.createUserBtn.disabled = true;
+  els.createUserBtn.textContent = '新增中...';
+
+  try {
+    const res = await fetch('/api/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ username, password, displayName, role }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || '新增帳號失敗');
+    }
+    els.newUsernameInput.value = '';
+    els.newPasswordInput.value = '';
+    els.newDisplayNameInput.value = '';
+    els.newRoleSelect.value = 'user';
+    showUserFormFeedback('', `已成功新增帳號「${data.user.username}」，現在即可使用該帳號登入系統。`);
+    await fetchUsers();
+  } catch (err) {
+    showUserFormFeedback(err.message || '新增帳號失敗');
+  } finally {
+    els.createUserBtn.disabled = false;
+    els.createUserBtn.textContent = '新增帳號';
+  }
+});
+
+els.logoutBtn?.addEventListener('click', async () => {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } finally {
+    window.location.replace('/login.html');
+  }
+});
+
+async function initAuthAndApp() {
+  try {
+    const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.authenticated || !data.user) {
+      const nextUrl = `${window.location.pathname}${window.location.search}`;
+      window.location.replace(`/login.html?next=${encodeURIComponent(nextUrl)}`);
+      return;
+    }
+
+    state.user = data.user;
+    const roleTag = data.user.role === 'admin' ? '管理者' : '一般使用者';
+    els.userBadge.textContent = `${data.user.username} · ${roleTag}`;
+    els.userBadge.classList.remove('hidden');
+    els.logoutBtn.classList.remove('hidden');
+    if (data.user.role === 'admin') {
+      els.usersBtn.classList.remove('hidden');
+    } else {
+      els.usersBtn.classList.add('hidden');
+    }
+
+    fetchStatus();
+    fetchHistory();
+  } catch {
+    window.location.replace('/login.html');
+  }
+}
+
+initAuthAndApp();

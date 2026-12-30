@@ -6,6 +6,15 @@ import express from 'express';
 import { mcpManager } from './mcpClient.js';
 import { runTrafficAnalysisAgent } from './agent.js';
 import { reportStore } from './reportStore.js';
+import {
+  authStore,
+  createSessionToken,
+  getRequestUser,
+  setSessionCookie,
+  clearSessionCookie,
+  requireAuth,
+  requireAdmin,
+} from './authStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +30,79 @@ function hasServerGeminiKey() {
   const key = process.env.GEMINI_API_KEY?.trim();
   return Boolean(key && !key.startsWith('your_'));
 }
+
+// ---------- Authentication & Account Management Routes ----------
+
+app.get('/api/auth/me', (req, res) => {
+  const user = getRequestUser(req);
+  res.json({
+    ok: true,
+    authenticated: Boolean(user),
+    user: user || null,
+  });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+    return res.status(400).json({ ok: false, error: '請輸入使用者 ID 與密碼' });
+  }
+  const user = authStore.authenticate(username, password);
+  if (!user) {
+    return res.status(401).json({ ok: false, error: '使用者 ID 或密碼錯誤，請重新輸入' });
+  }
+  const token = createSessionToken(user);
+  setSessionCookie(res, token);
+  res.json({ ok: true, user });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.get('/api/users', requireAuth, requireAdmin, (_req, res) => {
+  res.json({
+    ok: true,
+    users: authStore.listUsers(),
+  });
+});
+
+app.post('/api/users', requireAuth, requireAdmin, (req, res) => {
+  const { username, password, displayName, role } = req.body || {};
+  try {
+    const user = authStore.createUser({ username, password, displayName, role });
+    res.status(201).json({ ok: true, user });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message || '新增帳號失敗' });
+  }
+});
+
+app.patch('/api/users/:username/password', requireAuth, requireAdmin, (req, res) => {
+  const { password } = req.body || {};
+  try {
+    const user = authStore.updatePassword(req.params.username, password);
+    res.json({ ok: true, user });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message || '重設密碼失敗' });
+  }
+});
+
+app.delete('/api/users/:username', requireAuth, requireAdmin, (req, res) => {
+  try {
+    authStore.deleteUser(req.params.username);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message || '刪除帳號失敗' });
+  }
+});
+
+// Protect all operational traffic-analysis APIs behind login
+app.use('/api/status', requireAuth);
+app.use('/api/mcp', requireAuth);
+app.use('/api/reports', requireAuth);
+app.use('/api/chat', requireAuth);
+app.use('/api/tiles', requireAuth);
 
 app.get('/api/status', (_req, res) => {
   res.json({
