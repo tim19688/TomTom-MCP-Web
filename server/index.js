@@ -42,18 +42,22 @@ app.get('/api/auth/me', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
     return res.status(400).json({ ok: false, error: '請輸入使用者 ID 與密碼' });
   }
-  const user = authStore.authenticate(username, password);
-  if (!user) {
-    return res.status(401).json({ ok: false, error: '使用者 ID 或密碼錯誤，請重新輸入' });
+  try {
+    const user = await authStore.authenticate(username, password, req);
+    if (!user) {
+      return res.status(401).json({ ok: false, error: '使用者 ID 或密碼錯誤，請重新輸入' });
+    }
+    const token = createSessionToken(user);
+    setSessionCookie(res, token);
+    res.json({ ok: true, user });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message || '驗證登入失敗' });
   }
-  const token = createSessionToken(user);
-  setSessionCookie(res, token);
-  res.json({ ok: true, user });
 });
 
 app.post('/api/auth/logout', (_req, res) => {
@@ -61,36 +65,46 @@ app.post('/api/auth/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/users', requireAuth, requireAdmin, (_req, res) => {
-  res.json({
-    ok: true,
-    users: authStore.listUsers(),
-  });
+app.get('/api/users', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const users = await authStore.listUsers(req);
+    res.json({
+      ok: true,
+      users,
+      storage: authStore.getStorageInfo(),
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message || '無法讀取帳號清單' });
+  }
 });
 
-app.post('/api/users', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
   const { username, password, displayName, role } = req.body || {};
   try {
-    const user = authStore.createUser({ username, password, displayName, role });
-    res.status(201).json({ ok: true, user });
+    const user = await authStore.createUser({ username, password, displayName, role }, req, res);
+    res.status(201).json({
+      ok: true,
+      user,
+      storage: authStore.getStorageInfo(),
+    });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message || '新增帳號失敗' });
   }
 });
 
-app.patch('/api/users/:username/password', requireAuth, requireAdmin, (req, res) => {
+app.patch('/api/users/:username/password', requireAuth, requireAdmin, async (req, res) => {
   const { password } = req.body || {};
   try {
-    const user = authStore.updatePassword(req.params.username, password);
+    const user = await authStore.updatePassword(req.params.username, password, req, res);
     res.json({ ok: true, user });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message || '重設密碼失敗' });
   }
 });
 
-app.delete('/api/users/:username', requireAuth, requireAdmin, (req, res) => {
+app.delete('/api/users/:username', requireAuth, requireAdmin, async (req, res) => {
   try {
-    authStore.deleteUser(req.params.username);
+    await authStore.deleteUser(req.params.username, req, res);
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message || '刪除帳號失敗' });

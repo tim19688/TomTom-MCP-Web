@@ -552,6 +552,12 @@ async function fetchUsers() {
     if (!res.ok || !data.ok) {
       throw new Error(data.error || '無法載入帳號清單');
     }
+    const badgeWrap = document.getElementById('userStorageBadge');
+    if (badgeWrap && data.storage?.label) {
+      const cls = data.storage.persistent ? 'ok' : 'missing';
+      badgeWrap.innerHTML = `<span class="key-badge ${cls}">儲存狀態：${escapeHtml(data.storage.label)}</span>`;
+      badgeWrap.classList.remove('hidden');
+    }
     renderUserList(data.users || []);
   } catch (err) {
     showUserFormFeedback(err.message || '無法載入帳號清單');
