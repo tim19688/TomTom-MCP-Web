@@ -1,6 +1,6 @@
 const state = {
   serverStatus: null,
-  model: localStorage.getItem('gemini_model') || sessionStorage.getItem('gemini_model') || 'gemini-4-neon',
+  model: localStorage.getItem('gemini_model') || sessionStorage.getItem('gemini_model') || 'gemini-3-flash-preview',
   geminiApiKey: localStorage.getItem('gemini_api_key') || sessionStorage.getItem('gemini_api_key') || '',
   tomtomApiKey: localStorage.getItem('tomtom_api_key') || '',
   tomtomMovePortalKey: localStorage.getItem('tomtom_move_portal_key') || '',
@@ -127,10 +127,9 @@ function renderStatusUI() {
   }
 
   const modelNames = {
-    'gemini-4-neon': 'Gemini Neon（Medium・極速模式）',
-    'gemini-3.6-flash': 'Gemini 3.6 Flash',
-    'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
-    'gemini-3-flash-preview': 'Gemini 3 Flash Preview',
+    'gemini-3-flash-preview': 'Gemini 3 Flash',
+    'gemini-3.1-flash-lite': 'Gemini 3.1 Flash Lite',
+    'gemini-3.1-pro-preview': 'Gemini 3.1 Pro',
   };
   const modelLabel = modelNames[state.model] || state.model;
   els.composerMeta.textContent = `${modelLabel} · TomTom MCP (${mcp.toolCount || 0} 工具)`;
