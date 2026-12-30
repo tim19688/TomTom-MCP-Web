@@ -31,53 +31,75 @@ function getSessionSecret() {
 }
 
 function getKvConfig() {
-  const url = (
-    process.env.KV_REST_API_URL ||
-    process.env.UPSTASH_REDIS_REST_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const token = (
-    process.env.KV_REST_API_TOKEN ||
-    process.env.UPSTASH_REDIS_REST_TOKEN ||
-    ''
-  ).trim();
-  if (url && token) {
-    return { url, token };
+  // 1. Check standard Vercel KV & Upstash Redis variable names first
+  const standardPairs = [
+    ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
+    ['KV_REST_API_URL', 'KV_REST_API_TOKEN'],
+  ];
+  for (const [urlKey, tokenKey] of standardPairs) {
+    const url = (process.env[urlKey] || '').trim().replace(/\/+$/, '');
+    const token = (process.env[tokenKey] || '').trim();
+    if (url && token) {
+      return { url, token, envName: urlKey };
+    }
   }
+
+  // 2. Auto-discover custom-prefixed Vercel Marketplace Upstash Redis variables
+  //    e.g. MYDB_KV_REST_API_URL + MYDB_KV_REST_API_TOKEN or *_REDIS_REST_URL + *_REDIS_REST_TOKEN
+  for (const [key, rawUrl] of Object.entries(process.env)) {
+    if (!rawUrl) continue;
+    let tokenKey = null;
+    if (key.endsWith('_REST_API_URL')) {
+      tokenKey = `${key.slice(0, -'_REST_API_URL'.length)}_REST_API_TOKEN`;
+    } else if (key.endsWith('_REDIS_REST_URL')) {
+      tokenKey = `${key.slice(0, -'_REDIS_REST_URL'.length)}_REDIS_REST_TOKEN`;
+    }
+    if (tokenKey && process.env[tokenKey]) {
+      const url = rawUrl.trim().replace(/\/+$/, '');
+      const token = process.env[tokenKey].trim();
+      if (url && token) {
+        return { url, token, envName: key };
+      }
+    }
+  }
+
   return null;
 }
 
-async function kvGetUsers() {
+async function kvCommand(args) {
   const kv = getKvConfig();
   if (!kv) return null;
-  const res = await fetch(`${kv.url}/get/${encodeURIComponent(REDIS_USERS_KEY)}`, {
-    headers: { Authorization: `Bearer ${kv.token}` },
-  });
-  if (!res.ok) {
-    throw new Error(`KV GET failed (HTTP ${res.status})`);
-  }
-  const data = await res.json();
-  if (!data || data.result === null || data.result === undefined) return [];
-  const parsed = typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
-  return Array.isArray(parsed) ? parsed : [];
-}
-
-async function kvSetUsers(usersArray) {
-  const kv = getKvConfig();
-  if (!kv) return false;
-  const res = await fetch(`${kv.url}/set/${encodeURIComponent(REDIS_USERS_KEY)}`, {
+  const res = await fetch(kv.url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${kv.token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(JSON.stringify(usersArray)),
+    body: JSON.stringify(args),
   });
-  if (!res.ok) {
-    throw new Error(`KV SET failed (HTTP ${res.status})`);
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
   }
+  if (!res.ok || json?.error) {
+    const detail = json?.error || text.slice(0, 200) || `HTTP ${res.status}`;
+    throw new Error(`Upstash Redis 錯誤：${detail}`);
+  }
+  return json?.result ?? null;
+}
+
+async function kvGetUsers() {
+  const result = await kvCommand(['GET', REDIS_USERS_KEY]);
+  if (result === null || result === undefined) return [];
+  const parsed = typeof result === 'string' ? JSON.parse(result) : result;
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+async function kvSetUsers(usersArray) {
+  await kvCommand(['SET', REDIS_USERS_KEY, JSON.stringify(usersArray)]);
   return true;
 }
 
@@ -203,11 +225,13 @@ class AuthStore {
   }
 
   getStorageInfo() {
-    if (getKvConfig()) {
+    const kv = getKvConfig();
+    if (kv) {
       return {
         mode: 'redis-kv',
         persistent: true,
-        label: '雲端 Redis KV 永久儲存（跨裝置同步）',
+        envName: kv.envName,
+        label: `Upstash Redis 已連線（${kv.envName}・永久跨裝置同步）`,
       };
     }
     if (!IS_VERCEL) {
@@ -220,7 +244,7 @@ class AuthStore {
     return {
       mode: 'vercel-cookie-fallback',
       persistent: false,
-      label: 'Vercel 加密 Cookie 保活模式（同瀏覽器不遺失；跨裝置永久保存建議於 Vercel Storage 綁定免費 Upstash Redis）',
+      label: 'Vercel 加密 Cookie 保活模式（尚未偵測到 Upstash Redis 環境變數；綁定後請 Redeploy）',
     };
   }
 
@@ -294,38 +318,37 @@ class AuthStore {
 
   /**
    * Synchronize in-memory map from the authoritative backing store before reads/writes:
-   * 1) Cloud Redis KV (if configured)
+   * 1) Upstash Redis / Vercel KV (if configured — authoritative cloud database)
    * 2) Local disk (when not on Vercel)
-   * 3) Encrypted HttpOnly registry cookie (on Vercel without KV, survives cold starts!)
+   * 3) Encrypted HttpOnly registry cookie (on Vercel without Redis)
    */
   async _syncFromBacking(req = null) {
     if (getKvConfig()) {
-      try {
-        const remote = await kvGetUsers();
-        if (remote && remote.length > 0) {
-          this.users.clear();
-          for (const item of remote) {
-            if (item && item.username && item.passwordHash) {
-              this.users.set(normalizeKey(item.username), item);
-            }
+      const remote = await kvGetUsers();
+      if (remote && remote.length > 0) {
+        this.users.clear();
+        for (const item of remote) {
+          if (item && item.username && item.passwordHash) {
+            this.users.set(normalizeKey(item.username), item);
           }
-          this._ensureDefaultAdmin();
-          return;
         }
-        // First time initializing empty KV: persist seeded admin + env users
+        const hadAdmin = this.users.has(normalizeKey(DEFAULT_ADMIN_USERNAME));
         this._ensureDefaultAdmin();
-        await kvSetUsers(Array.from(this.users.values()));
+        if (!hadAdmin) {
+          await kvSetUsers(Array.from(this.users.values()));
+        }
         return;
-      } catch (err) {
-        console.warn('[AuthStore] KV read failed, falling back to local/cookie:', err.message);
       }
+      // First time initializing empty Redis DB: seed default Admin + env users into Redis
+      this._ensureDefaultAdmin();
+      await kvSetUsers(Array.from(this.users.values()));
+      return;
     }
 
     // Reload from disk in case another process/restart updated it
     this._loadFromDisk();
 
-    // On Vercel without Redis KV, hydrate from the server-encrypted registry cookie so
-    // newly created users survive serverless cold starts and container switches!
+    // On Vercel without Redis KV, hydrate from the server-encrypted registry cookie
     if (IS_VERCEL && req) {
       const cookies = parseCookies(req);
       const cookieUsers = decryptRegistryPayload(cookies[REGISTRY_COOKIE_NAME]);
@@ -346,14 +369,18 @@ class AuthStore {
     this._saveToDisk();
 
     if (getKvConfig()) {
-      try {
-        await kvSetUsers(list);
-      } catch (err) {
-        console.warn('[AuthStore] KV write failed:', err.message);
-      }
+      // Strictly persist to Upstash Redis so Admin immediately sees any DB error
+      await kvSetUsers(list);
     } else if (IS_VERCEL && res) {
       setRegistryCookie(res, list);
     }
+  }
+
+  async syncAndResolveUser(sessionUser, req = null) {
+    if (!sessionUser?.username) return null;
+    await this._syncFromBacking(req);
+    const rec = this.users.get(normalizeKey(sessionUser.username));
+    return rec ? toPublicUser(rec) : null;
   }
 
   getByUsernameSync(username) {

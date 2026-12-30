@@ -33,13 +33,43 @@ function hasServerGeminiKey() {
 
 // ---------- Authentication & Account Management Routes ----------
 
-app.get('/api/auth/me', (req, res) => {
-  const user = getRequestUser(req);
-  res.json({
-    ok: true,
-    authenticated: Boolean(user),
-    user: user || null,
-  });
+app.get('/api/auth/me', async (req, res) => {
+  const sessionUser = getRequestUser(req);
+  if (!sessionUser) {
+    return res.json({
+      ok: true,
+      authenticated: false,
+      user: null,
+      storage: authStore.getStorageInfo(),
+    });
+  }
+  try {
+    const activeUser = await authStore.syncAndResolveUser(sessionUser, req);
+    if (!activeUser) {
+      clearSessionCookie(res);
+      return res.json({
+        ok: true,
+        authenticated: false,
+        user: null,
+        storage: authStore.getStorageInfo(),
+      });
+    }
+    res.json({
+      ok: true,
+      authenticated: true,
+      user: activeUser,
+      storage: authStore.getStorageInfo(),
+    });
+  } catch (err) {
+    // Fallback to verified signed session if Redis is momentarily unreachable
+    res.json({
+      ok: true,
+      authenticated: true,
+      user: sessionUser,
+      storage: authStore.getStorageInfo(),
+      warning: err.message,
+    });
+  }
 });
 
 app.post('/api/auth/login', async (req, res) => {
